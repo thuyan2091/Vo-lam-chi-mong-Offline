@@ -447,11 +447,25 @@ const titles = require("./gameplay/titles.cjs")({send,roles:()=>db.roles,clients
 const titleTimer=setInterval(()=>titles.sync(),2000);titleTimer.unref();
 const ranking = require("./gameplay/ranking.cjs")({send, roles:()=>db.roles, clients, writeItem:gameplay.inventory.writeItem, power:r=>gameplay.power(r)});
 const appearance=require("./gameplay/appearance.cjs");
+const gmTool = require("./admin/gm.cjs");
+function runGm(ws, cmd) {
+  const say = text => send(ws, 112, w => w.u8(0).str(text));
+  if (cmd.reply) return say(cmd.reply);
+  const r = ws.role;
+  const line = gmTool.give(r, cmd.spec, { grant: (role, id, n) => gameplay.inventory.grant(role, id, n),
+    mail: (role, opts) => gameplay.economy.mail.deliver(role, opts), soul: (role, id, lv) => gameplay.chienHon.grant(role, id, lv) });
+  save();
+  gameplay.inventory.snapshot(ws); gameplay.inventory.wallet(ws); gameplay.self(ws); gameplay.sheet(ws);
+  gameplay.chienHon.bag(ws);
+  console.log(`[gm] ${r.name} (${r.id}) ${JSON.stringify(cmd.spec)}`);
+  say(line);
+}
 let accounts;
 const admin = require("./admin/http.cjs")({
   token: config.adminToken, allowRemote: config.adminRemote, local: config.adminLocal,
   roles: () => db.roles, save, flush: () => checkpoint.flush(), scenes,
   init: r => gameplay.init(r), grant: (r, id, count) => gameplay.inventory.grant(r, id, count),
+  mail: (r, opts) => gameplay.economy.mail.deliver(r, opts), soul: (r, id, level) => gameplay.chienHon.grant(r, id, level),
   online: r => { const ws = owners.get(r.id); return ws?.readyState === 1 ? ws : null; },
   // Same packets the game sends after a purchase or an equipment change.
   // Re-push every piece of state the client holds, so an admin edit lands in a running game instead
@@ -461,6 +475,7 @@ const admin = require("./admin/http.cjs")({
     const r = ws.role;
     gameplay.self(ws); gameplay.sheet(ws); gameplay.resources(ws);
     gameplay.inventory.snapshot(ws); gameplay.inventory.body(ws); gameplay.inventory.wallet(ws);
+    gameplay.chienHon.bag(ws);                           // S2780: túi chiến hồn (GM may have added souls)
     gameplay.state(ws);                                  // 211/1212: known skills and their levels
     send(ws, 1211, w => w.u8(r.head));                   // head avatar, as packet 1200 answers in game
     gameplay.meridian.login(ws);
@@ -708,6 +723,8 @@ wss.on("connection", (ws) => {
         if (id === 4) {
           let channel = b[p++],
             text = str().slice(0, 300);
+          // GM chat commands ("/gm ..."), only for characters the admin page flagged as GM (admin/gm.cjs).
+          if (r.gm === true && gmTool.command(text)) { runGm(ws, gmTool.command(text)); continue; }
           for (const peer of clients)
             // Same world key, so a private dungeon copy does not hear the shared scene or other copies.
             if (peer.role?.scene === r.scene && (peer.entity?.place ?? peer.role.scene) === (ws.entity?.place ?? r.scene))

@@ -74,6 +74,7 @@ const voiceSizes = require('../gameplay/voice.cjs').packets.sizes;
 const welfareSizes = require('../gameplay/welfare.cjs').packets.sizes;
 const achievementSizes = require('../gameplay/achievements.cjs').SIZES;
 const depotSizes = require('../gameplay/depot.cjs').packets.sizes;
+const chienHonSizes = require('../gameplay/chien-hon.cjs').packets.sizes;
 function validate(id, b) {
   const rankSizes = {570:4,571:0,572:4,576:0,577:5,578:1,500:4,502:0,503:4,504:5,505:4,506:1,507:0};
   if (rankSizes[id] !== undefined && b.length !== rankSizes[id]) throw Error("packet length");
@@ -113,6 +114,7 @@ function validate(id, b) {
     ...welfareSizes,                                 // Phúc lợi C 530-543 (CodeCheck 540/CodeRedeem 541 vary)
     ...achievementSizes,                             // Thành tựu C 573 Claim (4) / 575 Compare (4); 574 Search varies
     ...depotSizes,                                   // Thủ Khố C 1480-1487
+    ...chienHonSizes,                                // Chiến hồn C 2790-2795, 2810-2820 (2818 varies)
   };
   if (systemSizes[id] !== undefined && b.length !== systemSizes[id]) throw Error("packet length");
   // Binh khí bodies depend on the leading op byte, so one size per packet will not do. Unknown ops

@@ -35,6 +35,7 @@ const skills = require('../../data/skills.json');
 const mountModels = require('../../data/mount-models.json');
 const { itemDefinitions, presetTail, fits, bodyPosition } = require('../gameplay/inventory.cjs');
 const equipUpgrade = require('../gameplay/equip-upgrade.cjs');
+const gmTool = require('./gm.cjs');
 const { makeVip, maxMeridian, growMount, learnable, grantable, SKILL_GROUPS, VIP_GEAR } = require('./vip.cjs');
 
 const MONEY_MAX = 1e12;
@@ -685,6 +686,20 @@ function equipForge(r, b) {
   return `Đã rèn ${itemName(it.id)} (ô ${slot}): ${done.join(', ')}.`;
 }
 
+// GM tool (gm.cjs): items/souls/money into one role. The body is validated here unless the batch
+// route already did it (`_spec`).
+function gmGive(r, b, ctx) {
+  let s;
+  try { s = b._spec ? b : gmTool.spec(b); } catch (e) { if (e instanceof gmTool.GmError) throw new AdminError(e.message); throw e; }
+  return gmTool.give(r, s, ctx);
+}
+// Lets this character use the in-game "/gm ..." chat commands.
+function gmFlag(r, b) {
+  if (b.on === false) { delete r.gm; return `${r.name} không còn quyền GM trong game.`; }
+  r.gm = true;
+  return `${r.name} đã có quyền GM: gõ "/gm help" ở kênh chat để xem lệnh.`;
+}
+
 function vip(r) { makeVip(r); return 'Đã trao gói VIP: cấp tối đa, kỹ năng, kinh mạch, trang bị VIP, 5 thú cưỡi, danh hiệu và tiền.'; }
 
 // Danh hiệu: hand any title to the character or take it back, and set what shows above the head.
@@ -971,6 +986,8 @@ const ACTIONS = {
   'points-reset': { run: resetPoints, live: true },
   points: { run: setPoints, live: true },
   'item-add': { run: addItem, live: true },
+  'gm-give': { run: gmGive, live: true },
+  'gm-flag': { run: gmFlag, live: true },
   'item-remove': { run: removeItem, live: true },
   'equip-forge': { run: equipForge, live: true },
   'material-pack': { run: addMaterials, live: true },

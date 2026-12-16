@@ -405,9 +405,10 @@
         "stat_multiplier_per_level": 0.01,
         "cap_bonus": 1,
         "duration_per_level_ms": 1000,
-        "max_duration_ms": 120000
+        "max_duration_ms": 120000,
+        "duration_base_ms": 7000
       },
-      "basis": "duration slope client; magnitude/caps proposed"
+      "basis": "duration: live observation (auto-mct docs/findings/game-client.md, 2026-12-12: level 51 -> 58 s, level 48 -> 55 s, i.e. 7 s + 1 s per level); magnitude/caps proposed"
     },
     {
       "id": 52009,
@@ -418,9 +419,10 @@
         "stat_multiplier_per_level": 0.01,
         "cap_bonus": 1,
         "duration_per_level_ms": 1000,
-        "max_duration_ms": 120000
+        "max_duration_ms": 120000,
+        "duration_base_ms": 7000
       },
-      "basis": "duration slope client; magnitude/caps proposed"
+      "basis": "duration: live observation (auto-mct docs/findings/game-client.md, 2026-12-12: level 51 -> 58 s, level 48 -> 55 s, i.e. 7 s + 1 s per level); magnitude/caps proposed"
     },
     {
       "id": 53001,

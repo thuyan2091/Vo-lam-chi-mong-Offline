@@ -23,6 +23,8 @@ const meridianCfg = require('../../data/meridian.json');
 const itemBuffRules = require('../gameplay/item-buffs.cjs');
 const { ACTIONS, AdminError, int, TRAINING_STANCES, upgradeItems, kungfuSummary, weaponSummary, POINT_NAMES, HEAD_MIN, HEAD_MAX, GUILD_RANKS, taskDefinitions, gearSets } = require('./actions.cjs');
 const { grantable, SKILL_GROUPS } = require('./vip.cjs');
+const gm = require('./gm.cjs');
+const chienHon = require('../gameplay/chien-hon.cjs');
 
 const PAGE = path.join(__dirname, '../../public/admin.html');
 const MIN_TOKEN = 16;
@@ -39,7 +41,7 @@ const itemLook = d => ({ iconUrl: itemAssets.iconUrl(d), color: d?.quality ? ite
 
 module.exports = function createAdmin({
   token, allowRemote = false, local = false, roles, save, flush, init, grant, online, refresh, kick, notice,
-  transfer, landing, scenes, accounts, createRole, removeRole, log = console.log,
+  transfer, landing, scenes, accounts, createRole, removeRole, mail = null, soul = null, log = console.log,
 }) {
   const open = local === true && !allowRemote;
   const hasToken = typeof token === 'string' && token.length >= MIN_TOKEN;
@@ -68,10 +70,13 @@ module.exports = function createAdmin({
     trainingStances: TRAINING_STANCES,
     longChauMax: meridianCfg.longChauMax,
     scenes: [...scenes.values()].map(s => ({ id: s.id, name: s.name })).sort((a, b) => a.id - b.id),
+    // Chiến hồn for the GM page: every inlayable soul (Ách Vận is sell-only, so it is left out).
+    souls: chienHon.soulIds().filter(id => id !== 320001).map(id => { const d = chienHon.info(id); return { id, name: d.name, quality: d.quality, attr: d.attr }; }),
+    gmMaxLines: gm.MAX_LINES,
   };
 
   function summary(r) {
-    return { id: r.id, name: r.name, account: r.account, party: r.party, level: r.level || 1, scene: r.scene, online: !!online(r), vipTitle: r.vipTitle === true };
+    return { id: r.id, name: r.name, account: r.account, party: r.party, level: r.level || 1, scene: r.scene, online: !!online(r), vipTitle: r.vipTitle === true, gm: r.gm === true };
   }
   function itemRow(it) {
     const d = itemById.get(it.id);
@@ -159,7 +164,7 @@ module.exports = function createAdmin({
   // Runs one action on one role, persists it, then refreshes or re-logs the player if online.
   async function act(r, action, b, ip) {
     init(r);
-    const ws = online(r), ctx = { roles, grant, relogin: false };
+    const ws = online(r), ctx = { roles, grant, mail, soul, relogin: false };
     let message;
     if (action === 'teleport') {
       const scene = int(b.scene, 1, 2 ** 31 - 1, 'Bản đồ');
@@ -267,6 +272,15 @@ module.exports = function createAdmin({
         const q = String(new URL(req.url, 'http://x').searchParams.get('q') || '').trim().toLowerCase();
         const list = roles().filter(r => !q || String(r.id) === q || r.name.toLowerCase().includes(q) || String(r.account).toLowerCase().includes(q));
         return json({ ok: true, total: list.length, roles: list.slice(0, 200).map(summary) });
+      }
+      // GM tool: one gift to a character, an account, everyone online or every character.
+      if (req.method === 'POST' && route === 'gm-give') {
+        const b = await body(req);
+        let s, list;
+        try { s = gm.spec(b); list = gm.targets(roles(), online, b); } catch (e) { if (e instanceof gm.GmError) throw new AdminError(e.message); throw e; }
+        const lines = [];
+        for (const r of list) lines.push(await act(r, 'gm-give', { ...s, _spec: true }, ip));
+        return json({ ok: true, message: `Đã gửi cho ${list.length} nhân vật.`, lines: lines.slice(0, 100), total: list.length });
       }
       if (req.method === 'POST' && route === 'role-create') {
         const { message, role } = await create(await body(req), ip);

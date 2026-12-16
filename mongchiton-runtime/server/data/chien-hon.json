@@ -1,0 +1,27 @@
+{
+  "_comment": "Chiến hồn (战魂). SOURCED: the 73 soul ids/names (320001-320073, kind 48) come from resolved-data/publisher/goods.json; the 12 attribute codes, quality colours, packet ids and the 20-cell board/bag sizes come from the client (chunk-IK26TID3.js); refusal texts are the volamcm notice table (ids in chien-hon.cjs). LOCAL: everything numeric below (NPC names, costs, odds, stat values, exp curve, prices) is this server's own balance, because no original table was ever captured.",
+  "maxLevel": 10,
+  "boardMax": 20,
+  "expBase": 50,
+  "npcs": [
+    { "name": "Tiểu Hồn Sứ", "cost": 2000, "advance": 0.5, "weights": [40, 40, 15, 5, 0, 0] },
+    { "name": "Du Hồn Khách", "cost": 4000, "advance": 0.45, "weights": [30, 35, 20, 12, 3, 0] },
+    { "name": "Hộ Hồn Tướng", "cost": 8000, "advance": 0.4, "weights": [20, 30, 25, 18, 6, 1] },
+    { "name": "Trấn Hồn Vương", "cost": 15000, "advance": 0.35, "weights": [10, 25, 25, 25, 12, 3] },
+    { "name": "Chiến Hồn Đế", "cost": 30000, "advance": 0, "weights": [5, 15, 25, 30, 18, 7] }
+  ],
+  "_weights": "Per NPC: chance weight of quality 1..6 (Ách Vận, trắng, lam, lục, tím, cam).",
+  "sellPrice": [0, 500, 1000, 2000, 4000, 8000, 15000],
+  "devourExp": [0, 5, 10, 20, 40, 80, 160],
+  "redDevourExp": 240,
+  "pointsPerClick": [1, 2, 3, 4, 5],
+  "pointsPerStone": 100,
+  "chieuHon": { "tpoint": 200, "orangeChance": 0.25 },
+  "stoneForOrange": 1,
+  "redPrice": 2,
+  "shopPageSize": 12,
+  "tierMult": [1, 2, 3.5, 5.5, 8, 11],
+  "levelStep": 0.25,
+  "base": { "1": 15, "2": 10, "3": 6, "4": 6, "5": 120, "6": 8, "7": 40, "25": 40, "31": 40, "32": 40, "33": 40, "34": 40 },
+  "_base": "Level-1 white value per attribute code. Codes 25/31-34 are percentages in 1/100 % (40 = 0.4 %); this server's combat has no Ám khí/Cung tiễn/Đan điền resist yet, so those five are shown but have no effect."
+}

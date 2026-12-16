@@ -18,3 +18,19 @@ test('a Hoa Sơn sword carrier shows it in look kind 1, and drops it cleanly',()
   const w=new Writer();write(w,carrier);
   assert.equal(w.bytes()[0],2);
 });
+
+test('gear with no original model borrows a real same-position model (local starter and VIP pieces)', () => {
+  const { borrowedModel, gearLooks } = require('../src/gameplay/appearance.cjs');
+  const defs = new Map(require('../src/gameplay/inventory.cjs').itemDefinitions.map(d => [d.id, d]));
+  const real = new Set([...defs.values()].filter(d => d.model > 0 && !/\((local|VIP)\)/.test(d.name)).map(d => d.model));
+  for (const party of [1, 2, 3, 4]) for (const id of [900101, 2011, 101999, 900102, 103999]) {
+    const m = borrowedModel(defs.get(id), { party });
+    assert.ok(real.has(m), `${id} party ${party} -> ${m}`);
+  }
+  // Starter sword takes the sect's level-1 weapon; the VIP sword the sect's top weapon.
+  assert.equal(borrowedModel(defs.get(900101), { party: 2 }), defs.get(101121).model);
+  assert.notEqual(borrowedModel(defs.get(101999), { party: 2 }), defs.get(101121).model);
+  const looks = gearLooks({ party: 1, inventory: { slots: [{ slot: 1, id: 900101 }, { slot: 3, id: 900102 }] } });
+  assert.deepEqual(looks.map(e => e.kind).sort(), [1, 8]);
+  assert.equal(borrowedModel(defs.get(900001) || { kind: 1, position: 0 }, { party: 1 }), 0, 'non-gear never borrows');
+});

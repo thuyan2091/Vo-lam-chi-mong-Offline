@@ -38,7 +38,8 @@ const excluded = new Set(rules.excludeCfgIds);
 
 module.exports = function drops({ send, world, save, collision, notice, changed = () => {},
   members = ws => [ws.role.id], random = Math.random, now = Date.now,
-  itemDefs = require('./inventory.cjs').itemDefinitions, grant, questDrops = [] }) {
+  itemDefs = require('./inventory.cjs').itemDefinitions, grant, questDrops = [],
+  collectionSets = require('../../../resolved-data/client-data/shouji.json').sets || [] }) {
   const defs = new Map(itemDefs.map(d => [d.id, d]));
   // Publisher quest drops (resolved-data/publisher/quest-drops.json, wired in gameplay.cjs): a monster
   // cfgId on a scene drops a specific quest item. It reuses this pipeline — the item spawns as a normal
@@ -49,6 +50,15 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
     if (!defs.has(q.item)) continue;
     let m = questByScene.get(q.sceneId); if (!m) questByScene.set(q.sceneId, m = new Map());
     (m.get(q.cfgId) || m.set(q.cfgId, []).get(q.cfgId)).push(q.item);
+  }
+  // Sưu tập items (tables.collection): scene + monster name -> collection item ids, from the client's
+  // shouji.json. Rolled per kill at the local chance; items absent from the catalog are skipped.
+  const collectionBy = new Map();
+  for (const set of collectionSets) for (const g of set.goods || []) {
+    if (!defs.has(g.id) || !g.monster || !g.scene) continue;
+    const key = g.scene + '|' + g.monster;
+    const list = collectionBy.get(key) || collectionBy.set(key, []).get(key);
+    if (!list.includes(g.id)) list.push(g.id);
   }
   const ground = new Map();
   let nextId = FIRST_ID, lastSweep = 0;
@@ -159,6 +169,11 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
     // Publisher quest items this monster drops on this scene (guaranteed), added to the rolled loot.
     for (const itemId of questByScene.get(scene)?.get(d.cfgId) || [])
       list.push({ itemId, count: 1, quality: defs.get(itemId)?.quality || 1, rare: false, category: 'task' });
+    const sets = collectionBy.get(scene + '|' + d.name);
+    if (sets && tables.collection && random() < (isBoss(d) ? tables.collection.bossChance : tables.collection.chance)) {
+      const itemId = sets[Math.floor(random() * sets.length)];
+      list.push({ itemId, count: 1, quality: defs.get(itemId)?.quality || 1, rare: false, category: 'collection' });
+    }
     if (!list.length) return [];
     const owners = members(ws), spots = places(scene, d.x, d.y, list.length, place);
     return list.slice(0, spots.length).map((drop, i) => spawn(scene, spots[i], drop, owners, place));
