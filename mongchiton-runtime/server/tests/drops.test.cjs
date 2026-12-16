@@ -281,3 +281,16 @@ test('a drop inside a private dungeon copy stays in that copy', () => {
   h.pick(inside, coin.id);
   assert.equal(inside.role.copper, 25);
 });
+
+test('Sưu tập: a kill matching shouji.json (scene + monster name) can drop its collection item', () => {
+  // random() always 0: every roll hits, so the collection roll fires too.
+  const set = require('../../resolved-data/client-data/shouji.json').sets[0];
+  const g = set.goods[0];
+  const h = setup();
+  const a = h.player(1);
+  const drops = createDrops({ send: () => {}, world: h.world, save: () => {}, notice: () => {}, grant: () => true, random: () => 0 });
+  const list = drops.killed(a, h.monster({ name: g.monster, cfgId: 999999, entity: { scene: g.scene } }));
+  assert.ok(list.some(i => i.category === 'collection' && set.goods.some(x => x.id === i.itemId)), 'collection item dropped');
+  const none = drops.killed(a, h.monster({ name: 'Không Có Thật', cfgId: 999999, entity: { scene: g.scene } }));
+  assert.ok(!none.some(i => i.category === 'collection'));
+});

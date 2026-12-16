@@ -123,6 +123,7 @@ Mọi script đều nằm trong `server/scripts/`. `migrate`, `import-state` và
 | `deobfuscate-client.cjs [--check]` (`npm run client:readable`) | Regenerates the readable client `client-readable/v/7c1bebf98598/src/**` from the mirror (strings inlined, formatted, deterministic); `--check` fails on drift ([`docs/CLIENT-CHUNKS.md`](docs/CLIENT-CHUNKS.md)) |
 | `verify-readable-client.cjs` (`npm run client:verify`) | Proves every readable file equivalent to the obfuscated original: its own string decoder, AST equality, same imports/exports, no decoder left, manifest hashes |
 | `import-item-defs.cjs ids\|bundle\|import\|report` | Item stats capture (D3): prints the ids to ask for, bundles the browser helper `capture-item-defs.browser.js` for the operator to paste into their own logged-in tab of the original game, validates and imports the downloaded S240/S1442 capture into `resolved-data/captured/item-defs.json`, and reports coverage ([`docs/ITEM-STATS-CAPTURE.md`](docs/ITEM-STATS-CAPTURE.md)). The paste bundle and the downloaded capture are gitignored |
+| `gm-give.cjs <account\|name\|--all> item:<id>x<n> soul:<id>@<lv> copper:<n>` | Công cụ GM khi server tắt: gửi vật phẩm, Chiến hồn và tiền qua thư hệ thống (`--find <tên>` tìm id vật phẩm) |
 
 <a id="admin-panel"></a>
 
@@ -147,7 +148,7 @@ Mọi script đều nằm trong `server/scripts/`. `migrate`, `import-state` và
 
 **Tài khoản bị khoá.** Khoá sẽ ghi `locked_at` (MySQL, migration `003_account_lock.sql`) hoặc `lockedAt` (state JSON), rồi `portal.cjs` từ chối đăng nhập bằng mật khẩu, đăng nhập bằng token ghi nhớ và mọi request trên một session đang mở — đồng thời xoá session đó. Nhân vật đang online vào lúc khoá bị ngắt kết nối để không vào lại được. Tài khoản không có bản ghi mật khẩu thì vốn đã không đăng nhập được, nên khoá nó sẽ bị từ chối.
 
-Binh khí và Chiến hồn không có thao tác admin nào, vì server không chạy cả hai hệ thống này, nên sửa gì cũng sẽ không thấy trong game. Trang admin nói rõ như vậy thay vì đưa ra một cái nút vô tác dụng. Thứ mỗi hệ còn thiếu lại khác nhau: Binh khí (Ám khí, Cung và mũi tên, Ống Tiêu) đã có dữ liệu gốc thu thập được trong `resolved-data/client-data/weapon.json` — 28 bậc Ám khí, 8 bậc Cung, 18 loại mũi tên, 28 bậc Ống Tiêu kèm kỹ năng và nguyên liệu — và chỉ còn thiếu một module server (state trên role cùng các handler gói tin). Chiến hồn có module client (`m-chien-hon-*.js`) và phần đồ hoạ riêng, nhưng chưa có bảng dữ liệu nào trong `resolved-data/`, nên phải quan sát dữ liệu của nó từ server gốc trước đã.
+Binh khí không có thao tác admin nào, vì server chưa chạy hệ thống này. Dữ liệu gốc đã có trong `resolved-data/client-data/weapon.json` (28 bậc Ám khí, 8 bậc Cung, 18 loại mũi tên, 28 bậc Ống Tiêu), chỉ còn thiếu module server. Chiến hồn đã chạy từ 2026-12-16 (`server/src/gameplay/chien-hon.cjs`, [`docs/PROTOCOL-CHIEN-HON.md`](docs/PROTOCOL-CHIEN-HON.md)) và được tặng qua tab **GM: gửi quà** bên dưới.
 
 Các thay đổi chạy ngay trong game server, trên chính nhân vật đang sống, được lưu lại tức thì và ghi vào log dưới dạng `[admin] <ip> <action> role=<id> ...`. Nếu người chơi đang **online, mọi thay đổi vào thẳng game, không phải đăng nhập lại**: `refresh()` trong `app.cjs` gửi lại toàn bộ gói trạng thái mà client đang giữ — chỉ số, túi đồ, trang bị, kỹ năng (211/1212), kiểu đầu (1211), kinh mạch, thú cưỡi, nhiệm vụ, bang hội, Ấn Lăng Ba, ngoại hình (116) và trạng thái của mười hệ đọc từ client — bằng đúng các hàm đẩy trạng thái mà từng hệ vẫn dùng khi chính người chơi thay đổi thứ đó. Ngoại lệ duy nhất là **đổi tên**: client lưu sẵn tên nhân vật của mình và của người khác trong bộ nhớ, nên thao tác đó vẫn đưa người chơi ra (mã đóng 4000) để vào lại.
 
@@ -161,6 +162,13 @@ Các thay đổi chạy ngay trong game server, trên chính nhân vật đang s
   ```
 
 `ADMIN_REMOTE=1` bỏ luật chỉ-cho-loopback. Chỉ dùng khi đã có HTTPS phía trước.
+
+### Công cụ GM (gửi quà)
+
+Nút **Công cụ GM** trên đầu trang (hoặc tab **GM: gửi quà** của một nhân vật) gửi vật phẩm, Chiến hồn (chọn cấp 1–10) và tiền (Đồng, TPoint, TPoint khoá) cho một nhân vật, mọi nhân vật của một tài khoản, mọi người đang online hoặc tất cả. Chế độ **túi** bỏ thẳng vào túi, phần không vừa chuyển sang thư; chế độ **thư** gửi Phi Cáp Truyền Thư hệ thống (16 dòng một thư) để nhận trong game. Mỗi lần tối đa 50 dòng, mỗi dòng 1–9999 cái (`server/src/admin/gm.cjs`).
+
+- **Trong game:** bật cờ GM cho nhân vật ở tab GM, rồi gõ vào khung chat: `/gm item <id> [số lượng]`, `/gm hon <id> [cấp]`, `/gm dong <n>`, `/gm tpoint <n>`, `/gm tim <tên>`, `/gm help`. Lệnh GM không bị phát lên kênh chat.
+- **Khi server đang tắt:** `node server/scripts/gm-give.cjs <tài khoản|tên nhân vật|--all> item:<id>x<n> soul:<id>@<cấp> copper:<n> gold:<n>` (gửi qua thư; `--find <tên>` để tìm id). Server đang chạy sẽ ghi đè file state, nên phải tắt trước.
 
 ## Nhân vật VIP (admin)
 
@@ -237,6 +245,13 @@ Tắt game server và sao lưu file state trước khi nạp.
 - **Repo GitHub này công khai.** `server/config/resources.json` (khoá tài nguyên của client) được commit vì server cần nó. `server/storage/` không còn được track từ 2026-12-04, nhưng các bản lưu cũ vẫn còn trong lịch sử git.
 
 ## Changelog
+
+**2026-12-16: Chiến hồn, GM tool, collection drops, borrowed gear models**
+- **Chiến hồn** runs: board with five NPCs, soul bag (20 slots), devour/lock/sell, inlay into worn gear (holes by level band, +1 when ascended), TPoint summon, Đỏ shop and stone exchange. Inlaid souls add to `stats()`. Wire from the client, catalogue from publisher goods kind 48, all numbers LOCAL in `server/data/chien-hon.json`. Docs: `docs/PROTOCOL-CHIEN-HON.md`.
+- **GM tool**: admin "Công cụ GM" / "GM: gửi quà" (items, souls, money to a role, an account, everyone online or all; bag or mail), in-game `/gm` chat commands for roles with the GM flag, and the offline `gm-give.cjs` script.
+- **Drops**: Sưu tập collection items (`resolved-data/client-data/shouji.json`) now drop from the monsters and maps the collection names (LOCAL odds 6 %, bosses 40 %).
+- **Appearance**: gear with no model of its own borrows a real model of the same slot and sect (LOCAL), so worn pieces no longer show as bare.
+- **Skill balance**: buffs 52008/52009 get a 7 s base duration, matching live observations published in xuanhieu2611/auto-mct.
 
 **2026-12-11: readable original client**
 - **The client JS is served readable** (decision D5): `client-readable/v/7c1bebf98598/src/` holds all 316 files of the mirror's `src/` (`main.js`, `auto-main.js`, every chunk, `features/`, `res/tse.worker.js`). Each string-table call is replaced by the string the client's own decoder returns, the decoder and table are deleted, `o["x"]` is written as `o.x`, hex numbers as decimal, and prettier formats the file. There are no hand edits and no renames. 189,967 strings are inlined and 608 decoder functions removed. `CLIENT_READABLE=0` serves the obfuscated mirror again.

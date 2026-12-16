@@ -33,7 +33,8 @@ const POSITION_LOOK_KIND = { 1: 1, 2: 9, 3: 8 };
 const SPECIAL_WEAPON_POS = new Set([14, 17, 18]);
 function gearLooks(role){
   const defs=gearDefs();
-  const worn=(role.inventory?.slots||[]).filter(it=>it.slot<100).map(it=>defs.get(it.id)).filter(Boolean);
+  const worn=(role.inventory?.slots||[]).filter(it=>it.slot<100).map(it=>defs.get(it.id)).filter(Boolean)
+    .map(d=>d.model>0?d:{...d,model:borrowedModel(d,role)});
   const out=[];
   const push=(kind,avatar)=>{if(kind>0&&avatar>0&&!out.some(e=>e.kind===kind))out.push({kind,avatar})};
   // Items the client tables give an explicit look (cung/ống tiêu kind-5) keep that look.
@@ -55,9 +56,25 @@ function weaponLooks(role){
   if(s.bow?.use&&s.bow?.visible&&s.bow?.id)add(maps.bow.get(s.bow.id));
   if(s.xiao?.use&&s.xiao?.visible&&s.xiao?.id)add(maps.xiao.get(s.xiao.id));
   return out}
+// LOCAL fallback for gear the original tables give no model (the local starter pieces 900101/2011,
+// 900102/2012 and the VIP set x999 in data/vip-gear.json): borrow the model of a REAL catalog item of
+// the same position — the wearer's sect when the real items are sect-bound — at the highest level band
+// not above the piece's own (VIP pieces take the top band). Every borrowed avatar is a real
+// publisher-table model, so nothing is invented; only the pairing is local.
+const VIP_NAME=/\(VIP\)/;
+let modelsByPos=null;
+function borrowedModel(d,role){
+  if(!(d.kind===2)||!(POSITION_LOOK_KIND[d.position]||SPECIAL_WEAPON_POS.has(d.position)))return 0;
+  modelsByPos??=(()=>{const m=new Map();for(const x of gearDefs().values())if(x.kind===2&&x.model>0&&!/\(local\)|\(VIP\)/.test(x.name)){if(!m.has(x.position))m.set(x.position,[]);m.get(x.position).push(x)}for(const l of m.values())l.sort((a,b)=>(a.limitGrade||0)-(b.limitGrade||0)||a.id-b.id);return m})();
+  const all=modelsByPos.get(d.position)||[];
+  const sect=all.filter(x=>x.party>0&&x.party===role.party);const pool=sect.length?sect:all.filter(x=>!(x.party>0));
+  const list=pool.length?pool:all;if(!list.length)return 0;
+  const cap=VIP_NAME.test(d.name||'')?Infinity:(d.limitGrade||1);
+  const fit=list.filter(x=>(x.limitGrade||0)<=cap);
+  return (fit.length?fit[fit.length-1]:list[0]).model}
 let defsById=null;const gearDefs=()=>defsById??=new Map(require('./inventory.cjs').itemDefinitions.map(d=>[d.id,d]));
 // Binh-khí step id -> the catalog look of the item it grants (weapon.json bow[].itemId / dongxiao[].itemId).
 let weaponLookCache=null;
 function weaponLookMaps(){return weaponLookCache??=(()=>{const defs=gearDefs(),t=require('../../../resolved-data/client-data/weapon.json');const build=rows=>new Map(rows.map(r=>[r.id,defs.get(r.itemId)?.look]).filter(([,l])=>l?.kind>0&&l.avatar>0));return {bow:build(t.bow),xiao:build(t.dongxiao)}})()}
 function write(w,role){const look=entries(role);w.u8(look.length);for(const e of look)w.u8(e.kind).i32(e.avatar);return w}
-module.exports={realm,entries,write,gearLooks,weaponLooks};
+module.exports={realm,entries,write,gearLooks,weaponLooks,borrowedModel};

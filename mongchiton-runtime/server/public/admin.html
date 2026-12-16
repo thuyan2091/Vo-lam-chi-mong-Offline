@@ -66,6 +66,7 @@
   .grid-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
   .grid-form input { color: var(--text); }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .gm-results { max-height: 320px; overflow-y: auto; }
   .row input[type=search], .row input.grow { flex: 1; min-width: 160px; }
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
@@ -103,6 +104,7 @@
   <header>
     <h1>Quản trị nhân vật</h1>
     <span class="spacer"></span>
+    <button id="gm-open" type="button" title="Gửi vật phẩm cho cả tài khoản, mọi người online hoặc mọi nhân vật">Công cụ GM</button>
     <button id="reload" type="button" title="Tải lại danh sách">Làm mới</button>
     <button id="logout" type="button">Thoát</button>
   </header>
@@ -227,12 +229,13 @@ function stat(k, v) { return h('div', { class: 'stat' }, h('div', { class: 'k', 
 function render() {
   const r = current;
   const tabs = [['info', 'Thông tin'], ['items', 'Trang bị & vật phẩm'], ['skills', 'Kỹ năng'], ['mounts', 'Thú cưỡi'],
-    ['extra', 'Danh hiệu, kinh mạch & rèn luyện'], ['social', 'Nhiệm vụ & bang hội'], ['account', 'Tài khoản']];
+    ['extra', 'Danh hiệu, kinh mạch & rèn luyện'], ['social', 'Nhiệm vụ & bang hội'], ['gm', 'GM: gửi quà'], ['account', 'Tài khoản']];
   $('main').replaceChildren(...[
     h('div', { class: 'title-row' },
       h('h2', { text: r.name }),
       h('span', { class: 'badge' + (r.online ? ' on' : ''), text: r.online ? 'Đang online' : 'Offline' }),
       r.vipTitle && h('span', { class: 'badge', text: 'Võ Lâm Chí Tôn' }),
+      r.gm && h('span', { class: 'badge', text: 'GM' }),
       h('span', { class: 'muted', text: `ID ${r.id} · tài khoản ${r.account} · ${partyName(r.party)}` })),
     h('div', { class: 'stats' },
       stat('Cấp', `${r.level} / ${catalog.maxLevel}`), stat('EXP', `${fmt(r.exp)} / ${fmt(r.expNext)}`),
@@ -240,7 +243,7 @@ function render() {
       stat('Điểm tiềm năng', fmt(r.free)), stat('Bản đồ', r.scene ? `${r.sceneName || r.scene} (${r.x}, ${r.y})` : 'Chưa vào game')),
     r.online ? h('div', { class: 'note', text: 'Nhân vật đang online. Mọi thay đổi ở đây cập nhật thẳng vào game, không phải đăng nhập lại. Riêng đổi tên vẫn đưa người chơi ra, vì client lưu sẵn tên nhân vật trong bộ nhớ.' }) : null,
     h('nav', { class: 'tabs' }, tabs.map(([id, label]) => h('button', { type: 'button', class: tab === id ? 'active' : '', text: label, onclick: () => { tab = id; render(); } }))),
-    ({ info: infoTab, items: itemsTab, skills: skillsTab, mounts: mountsTab, extra: extraTab, social: socialTab, account: accountTab })[tab](r),
+    ({ info: infoTab, items: itemsTab, skills: skillsTab, mounts: mountsTab, extra: extraTab, social: socialTab, gm: gmTab, account: accountTab })[tab](r),
   ].filter(Boolean));
 }
 
@@ -596,7 +599,7 @@ function extraTab(r) {
       !r.seals.learned ? h('p', { class: 'muted', text: 'Hiệu ứng Lăng Ba chỉ hiện khi nhân vật đã học kỹ năng Lăng Ba Vi Bộ (nhóm Khác).' }) : null),
     weaponCard(r),
     h('div', { class: 'card' }, h('h2', { text: 'Chiến hồn' }),
-      h('p', { class: 'muted', text: 'Client có hẳn module m-chien-hon và bộ giao diện riêng, nhưng resolved-data chưa có bảng dữ liệu chiến hồn nào, nên cần bắt dữ liệu từ server gốc trước. Server local chưa chạy hệ thống này.' })),
+      h('p', { class: 'muted', text: 'Server đã chạy hệ Chiến hồn (số liệu cân bằng là luật local). Tặng chiến hồn ở tab "GM: gửi quà".' })),
     h('div', { class: 'card' }, h('h2', { text: 'Gói VIP' }),
       h('p', { class: 'muted', text: 'Cấp tối đa, toàn bộ kỹ năng phái/Giang Hồ/khác ở cấp tối đa, kinh mạch đầy đủ, bộ trang bị VIP (trang bị đang mặc chuyển vào túi), túi 10 trang, 5 thú cưỡi tối đa kèm trang bị thú, danh hiệu Võ Lâm Chí Tôn, tiền và vật phẩm tiêu hao.' }),
       h('button', { type: 'button', class: 'primary', text: 'Trao gói VIP', onclick: () => act('vip', {}, `Trao gói VIP cho ${r.name}? Thao tác này ghi đè cấp, tiền, kinh mạch và trang bị đang mặc.`) })));
@@ -730,6 +733,102 @@ async function deleteCharacter(r, confirmName) {
     loadRoles();
   } catch (e) { toast(e.message, false); }
 }
+
+// ---- GM tool: a basket of items, chiến hồn and money sent to one character, its account, everyone
+// online or every character (POST /admin-api/gm-give, server/src/admin/gm.cjs). ----
+const gm = { items: [], souls: [], copper: '', gold: '', locked: '', mode: 'bag', title: '', message: '', target: 'role', account: '' };
+const SOUL_QUALITY = { 2: 'Trắng', 3: 'Lam', 4: 'Lục', 5: 'Tím', 6: 'Cam' };
+function gmTab(r) { return gmPanel(r); }
+function gmPanel(r) {
+  const box = h('div');
+  const draw = () => box.replaceChildren(...gmBody(r, draw));
+  draw();
+  return box;
+}
+function gmBody(r, draw) {
+  const q = h('input', { type: 'search', class: 'grow', placeholder: 'Tìm vật phẩm theo tên hoặc mã…' });
+  const count = h('input', { type: 'number', class: 'small', value: '1', min: '1', max: '9999' });
+  const results = h('div', { class: 'gm-results' });
+  const showResults = () => {
+    const t = q.value.trim().toLowerCase();
+    const list = t ? catalog.items.filter(d => d.name.toLowerCase().includes(t) || String(d.id) === t).slice(0, 40) : [];
+    results.replaceChildren(...list.map(d => h('div', { class: 'row' }, itemIcon(d), itemName(d),
+      h('span', { class: 'muted', text: `#${d.id} · cấp ${d.limitGrade}` }),
+      h('button', { type: 'button', text: 'Thêm', onclick: () => {
+        const n = Math.max(1, Math.min(9999, Number(count.value) || 1));
+        const old = gm.items.find(x => x.id === d.id);
+        if (old) old.count = Math.min(9999, old.count + n); else gm.items.push({ id: d.id, count: n });
+        draw();
+      } }))));
+    if (t && !list.length) results.replaceChildren(h('p', { class: 'muted', text: 'Không tìm thấy vật phẩm nào.' }));
+  };
+  q.value = gm.q || '';
+  q.addEventListener('input', () => { gm.q = q.value; showResults(); });
+  showResults();
+  const soulPick = h('select', { class: 'grow' }, catalog.souls.map(s => h('option', { value: String(s.id), text: `${s.name} · ${SOUL_QUALITY[s.quality] || ''} · #${s.id}` })));
+  const soulLevel = h('input', { type: 'number', class: 'small', value: '1', min: '1', max: '10', title: 'Cấp (1–10)' });
+  const soulCount = h('input', { type: 'number', class: 'small', value: '1', min: '1', max: '20', title: 'Số lượng' });
+  const money = (key, label) => h('label', { class: 'row' }, h('span', { text: label }),
+    h('input', { type: 'number', min: '0', value: gm[key], oninput: e => { gm[key] = e.target.value; } }));
+  const basket = [
+    ...gm.items.map((x, i) => { const d = catalog.items.find(v => v.id === x.id) || { name: '#' + x.id };
+      return h('tr', {}, h('td', {}, itemIcon(d), itemName(d)), h('td', { class: 'num', text: String(x.count) }),
+        h('td', {}, h('button', { type: 'button', text: 'Bỏ', onclick: () => { gm.items.splice(i, 1); draw(); } }))); }),
+    ...gm.souls.map((x, i) => { const d = catalog.souls.find(v => v.id === x.id) || { name: '#' + x.id };
+      return h('tr', {}, h('td', { text: `Chiến hồn: ${d.name} (cấp ${x.level})` }), h('td', { class: 'num', text: String(x.count) }),
+        h('td', {}, h('button', { type: 'button', text: 'Bỏ', onclick: () => { gm.souls.splice(i, 1); draw(); } }))); }),
+  ];
+  const targets = r
+    ? [['role', `Chỉ ${r.name}`], ['account', `Mọi nhân vật của tài khoản ${r.account}`], ['online', 'Mọi người đang online'], ['all', 'Mọi nhân vật trên server']]
+    : [['account', 'Mọi nhân vật của một tài khoản'], ['online', 'Mọi người đang online'], ['all', 'Mọi nhân vật trên server']];
+  if (!targets.some(([v]) => v === gm.target)) gm.target = targets[0][0];
+  const target = h('select', { onchange: e => { gm.target = e.target.value; draw(); } },
+    targets.map(([v, t]) => h('option', { value: v, text: t, selected: v === gm.target })));
+  const account = h('input', { type: 'text', placeholder: 'Tên tài khoản', value: gm.account, oninput: e => { gm.account = e.target.value; } });
+  const mode = h('select', { onchange: e => { gm.mode = e.target.value; } },
+    [['bag', 'Vào túi (đầy thì gửi thư)'], ['mail', 'Gửi tất cả qua thư']].map(([v, t]) => h('option', { value: v, text: t, selected: v === gm.mode })));
+  const title = h('input', { type: 'text', class: 'grow', placeholder: 'Tiêu đề thư (mặc định: Quà từ GM)', value: gm.title, oninput: e => { gm.title = e.target.value; } });
+  const message = h('input', { type: 'text', class: 'grow', placeholder: 'Lời nhắn trong thư', value: gm.message, oninput: e => { gm.message = e.target.value; } });
+  async function send() {
+    const body = { target: gm.target, items: gm.items, souls: gm.souls, copper: gm.copper, gold: gm.gold, locked: gm.locked,
+      mode: gm.mode, title: gm.title, message: gm.message };
+    if (gm.target === 'role') body.roleId = r.id;
+    if (gm.target === 'account') body.account = r && !gm.account ? r.account : gm.account;
+    const who = gm.target === 'all' ? 'MỌI nhân vật trên server' : gm.target === 'online' ? 'mọi người đang online' : null;
+    if (who && !confirm(`Gửi phần quà này cho ${who}?`)) return;
+    try {
+      const data = await api('gm-give', body);
+      toast(data.message + ' ' + (data.lines[0] || ''));
+      Object.assign(gm, { items: [], souls: [], copper: '', gold: '', locked: '' });
+      if (r) openRole(r.id); else draw();
+    } catch (e) { toast(e.message, false); }
+  }
+  return [
+    r ? h('div', { class: 'card' }, h('h2', { text: 'Quyền GM trong game' }),
+      h('p', { class: 'muted', text: 'Nhân vật có quyền GM gõ "/gm help" ở kênh chat để tự thêm vật phẩm: /gm item <mã> [số], /gm hon <mã> [cấp], /gm dong <số>, /gm tpoint <số>, /gm tim <tên>.' }),
+      h('button', { type: 'button', text: r.gm ? 'Gỡ quyền GM' : 'Cấp quyền GM', onclick: () => act('gm-flag', { on: !r.gm }) })) : null,
+    h('div', { class: 'card' }, h('h2', { text: '1. Chọn vật phẩm' }),
+      h('div', { class: 'row' }, q, h('span', { text: 'Số lượng' }), count), results,
+      h('h2', { text: 'Chiến hồn (vào túi chiến hồn)' }),
+      h('div', { class: 'row' }, soulPick, h('span', { text: 'Cấp' }), soulLevel, h('span', { text: 'Số' }), soulCount,
+        h('button', { type: 'button', text: 'Thêm', onclick: () => {
+          gm.souls.push({ id: Number(soulPick.value), level: Math.max(1, Math.min(10, Number(soulLevel.value) || 1)), count: Math.max(1, Math.min(20, Number(soulCount.value) || 1)) });
+          draw();
+        } })),
+      h('h2', { text: 'Tiền' }),
+      h('div', { class: 'row' }, money('copper', 'Đồng'), money('gold', 'TPoint'), money('locked', 'TPoint khóa'))),
+    h('div', { class: 'card' }, h('h2', { text: `2. Giỏ quà (${gm.items.length + gm.souls.length} / ${catalog.gmMaxLines} dòng)` }),
+      basket.length ? h('table', {}, h('tbody', {}, basket)) : h('p', { class: 'muted', text: 'Giỏ đang trống.' })),
+    h('div', { class: 'card' }, h('h2', { text: '3. Gửi cho' }),
+      h('div', { class: 'row' }, target, gm.target === 'account' && !r ? account : null, mode),
+      h('div', { class: 'row' }, title), h('div', { class: 'row' }, message),
+      h('button', { type: 'button', class: 'primary', text: 'Gửi quà', onclick: send })),
+  ];
+}
+$('gm-open').addEventListener('click', () => {
+  current = null; loadRoles();
+  $('main').replaceChildren(h('div', { class: 'title-row' }, h('h2', { text: 'Công cụ GM: gửi quà hàng loạt' })), gmPanel(null));
+});
 
 $('login-form').addEventListener('submit', e => { e.preventDefault(); token = $('token').value.trim(); start(); });
 $('logout').addEventListener('click', () => logout());

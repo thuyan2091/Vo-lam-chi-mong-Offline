@@ -18,6 +18,7 @@ const byId = new Map(definitions.map((d) => [d.id, d]));
 const CHUONG = new Set(require("./gl18.cjs").rows.map((v) => v.skill).filter(Boolean));
 const chuongMp = (id, level) =>
   CHUONG.has(id) ? Math.round(10 + ((byId.get(id)?.depValue || 0) * (level || 0)) / 10) : null;
+const chienHonAdd = require("./chien-hon.cjs").add;
 module.exports = function gameplay({ send, clients, save, world, collision, roles = () => [...clients].map(p=>p.role).filter(Boolean), scenes = new Map(), transfer, landing = () => null, trainingDummy = !scenes.size, createRole = null }) {
   const dummies = new Map();
   // Monsters are kept per world place: the scene ID, or a private dungeon copy (instances.cjs).
@@ -292,6 +293,12 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
   // build 7c1bebf98598, which ships none of these panels. See docs/BUILD-29ee050459b0.md + PROTOCOL-*.md.
   const doiPhai = require("./doi-phai.cjs")({send,save,onChange:ws=>{self(ws);sheet(ws);}});
   const honHoan = require("./hon-hoan.cjs")({send,save,onChange:ws=>{self(ws);sheet(ws);}});
+  // Chiến hồn (mirrored build): soul board C2810-2820 / S2800-2807, soul bag + inlay C2790-2795 /
+  // S2780-2786, bag move on C261 type 7. Inlaid souls add to stats() below. docs/PROTOCOL-CHIEN-HON.md.
+  const chienHon = require("./chien-hon.cjs")({send,save,clients,roleById:id=>roleById(id),
+    defs:new Map(require("./inventory.cjs").itemDefinitions.map(d=>[d.id,d])),
+    wallet:ws=>send(ws,850,w=>w.f64(ws.role.wallet?.gold||0).f64(ws.role.wallet?.locked||0).f64(0)),
+    onChange:ws=>{self(ws);sheet(ws);inventory.snapshot(ws);}});
   const lucLong = require("./luc-long.cjs")({send,save});
   const thienPhu = require("./thien-phu.cjs")({send,save});
   const yuanpan = require("./yuanpan.cjs")({send,save,grant:(r,id,n)=>inventory.grant(r,id,n),onChange:ws=>inventory.snapshot(ws)});
@@ -353,7 +360,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     // Công pháp (Dịch Cân Kinh, Độc Cô, Giáng Long), Đan Điền and Cảnh giới use the same
     // [atk,def,crit,dodge,hp,mp,pp] shape as meridian.add; Binh khí reports the equipped bow/flute
     // lines in its own named shape.
-    const systems = [dck.add(r), dugu.add(r), gl18.add(r), dantian.add(r), jingjie.add(r), amulet.add(r)]
+    const systems = [dck.add(r), dugu.add(r), gl18.add(r), dantian.add(r), jingjie.add(r), amulet.add(r), chienHonAdd(r)]
       .reduce((sum, add) => sum.map((v, i) => v + (add[i] || 0)), Array(7).fill(0));
     const bk = weapon.bonuses(r);
     gear.hp += bk.hp; gear.atk += bk.atk; gear.def += bk.def;
@@ -442,7 +449,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
       );
     else {
       if(skill===58002)r.combat.hp=currentHp(r);
-      const duration=p.duration_ms || Math.min(p.max_duration_ms||120000,(p.duration_per_level_ms||1000)*(skillLevel(r,skill)||1));
+      const duration=p.duration_ms || Math.min(p.max_duration_ms||120000,(p.duration_base_ms||0)+(p.duration_per_level_ms||1000)*(skillLevel(r,skill)||1));
       r.combat.buffs[skill] = { until: now + duration };
       if (ws.entity)
         effects.apply(ws.entity, {
@@ -677,6 +684,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     if (voice.handle(ws, id, b)) return true;
     if (welfare.handle(ws, id, b)) return true;
     if (achievements.handle(ws, id, b)) return true;
+    if (chienHon.handle(ws, id, b)) return true;
     if (inventory.handle(ws, id, b)) return true;
     if (auto.handle(ws, id, b)) return true;
     if (id === 370) {
@@ -912,7 +920,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     amulet, feast, luckycard,
     economy,
     instances, activity, flying,
-    doiPhai, honHoan, lucLong, thienPhu, yuanpan, vanBao,
+    doiPhai, honHoan, chienHon, lucLong, thienPhu, yuanpan, vanBao,
     resources,
     power,
     runtime, movementSpeed, jump,

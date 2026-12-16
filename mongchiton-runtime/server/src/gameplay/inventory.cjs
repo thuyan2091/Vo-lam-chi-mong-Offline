@@ -139,7 +139,8 @@ function writeInstanceTail(w,it){
   const opts=Array.isArray(it.opts)?it.opts:[];w.u8(opts.length);for(const o of opts)w.u8((o.type||0)&0xff).i32(o.val||0);
   w.i32(it.durMax||0);
   const gems=Array.isArray(it.gems)?it.gems:[];w.u8(gems.length);for(const g of gems)w.i32(g.id||0).u8((g.type||0)&0xff).i32(g.val||0);
-  w.u8((it.cvType||0)&0x3f).u8(it.cvVal||0).u8(it.ascend||0);
+  // 0x80 = chiến hồn inlaid (client shows "Đã khảm Chiến Hồn"; gameplay/chien-hon.cjs).
+  w.u8(((it.cvType||0)&0x3f)|(Array.isArray(it.souls)&&it.souls.length?0x80:0)).u8(it.cvVal||0).u8(it.ascend||0);
 }
 module.exports = function inventory({ send, save, stats, mana, self, sheet, useBuff, useMount, useWeapon, transfer, resources, look, publisherShops }) {
   const valid = (r, slot) => Number.isInteger(slot) && slot >= 100 && slot < 100 + r.inventory.pages * 30;
