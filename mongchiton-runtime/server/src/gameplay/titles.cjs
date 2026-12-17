@@ -56,8 +56,14 @@ module.exports=({send,roles,clients,save})=>{
   function heads(ws){const rows=roles().filter(r=>r.scene===ws.role.scene);send(ws,587,w=>{w.u16(rows.length);for(const r of rows){const ids=visible(r);w.u32(r.id).i32(0).str('').u8(ids.length);for(const id of ids)w.i32(id);}});}
   function sync(){
     refresh();
+    // The winners and each scene's title list are the same for every client: build them once per
+    // tick instead of re-scanning every role and stringifying it for each client (every 2 s).
+    const ranking=JSON.stringify(definitions.map(d=>[...winners.get(d.id)])),sceneSigs=new Map();
+    let all=null;
     for(const ws of clients)if(ws.role&&ws.ready){
-      const fingerprint=JSON.stringify([definitions.map(d=>[...winners.get(d.id)]),state(ws.role),roles().filter(r=>r.scene===ws.role.scene).map(r=>[r.id,visible(r)])]);
+      let scene=sceneSigs.get(ws.role.scene);
+      if(scene===undefined){all||=roles();scene=JSON.stringify(all.filter(r=>r.scene===ws.role.scene).map(r=>[r.id,visible(r)]));sceneSigs.set(ws.role.scene,scene);}
+      const fingerprint=ranking+'#'+JSON.stringify(state(ws.role))+'#'+scene;
       if(snapshots.get(ws)!==fingerprint){snapshots.set(ws,fingerprint);list(ws);heads(ws);}
     }
   }

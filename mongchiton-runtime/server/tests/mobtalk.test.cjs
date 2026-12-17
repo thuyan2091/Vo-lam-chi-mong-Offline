@@ -255,7 +255,8 @@ test('HTTP: the client path of data/mobtalk.json serves the merged table, with E
     for (const rel of [MOBTALK, MOBS]) {
       const r = await fetch(`http://127.0.0.1:${port + 1}/cdn/v/7c1bebf98598/${rel}`);
       assert.ok(Buffer.from(await r.arrayBuffer()).equals(original(rel)), rel);
-      assert.equal(r.headers.get('etag'), null);
+      // Mirrored binaries carry only the plain size+mtime tag, never the generated table's tag.
+      assert.doesNotMatch(r.headers.get('etag') || '', /vlcm-mobtalk/);
     }
   } finally { await stop(s); }
 });

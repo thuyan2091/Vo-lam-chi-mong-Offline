@@ -35,6 +35,7 @@ const S = { Sign: 550, Online: 551, Box: 552, Active: 553, Benefit: 554, Code: 5
 const HINT = { sign: 0x1, active: 0x2, login: 0x4, pending: 0x8, box: 0x10 };
 const configFile = path.join(__dirname, '../../data/welfare.json');
 const codesFile = path.join(__dirname, '../../data/giftcodes.json');
+const CODE_MAX_FAILS = 5, CODE_FAIL_WINDOW_MS = 60000, CODE_LOCK_MS = 600000;
 
 function monthKey(t) { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}`; }
 function dayKey(t) { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
@@ -161,8 +162,19 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
   function codeRedeem(ws, raw, eventId) {
     const r = ws.role, w = init(r), code = String(raw || '').trim().toUpperCase();
     if (!code) { notice(ws, 'Hãy nhập mã thẻ quà tặng.'); return; }
+    // Short codes (TANTHU, VIP888) are guessable: 5 wrong codes within a minute lock the role out
+    // of redeeming for 10 minutes. Kept on the role, so relogging does not reset it.
+    const t = now(), guard = (w.codeGuard ||= { fails: [], blockedUntil: 0 });
+    if (guard.blockedUntil > t) { notice(ws, 'Nhập sai mã quá nhiều lần, hãy thử lại sau ít phút.'); return; }
     const def = codeMap.get(code);
-    if (!def) { notice(ws, 'Mã quà tặng không tồn tại hoặc đã hết hạn.'); return; }
+    if (!def) {
+      guard.fails = guard.fails.filter(at => at > t - CODE_FAIL_WINDOW_MS);
+      guard.fails.push(t);
+      if (guard.fails.length >= CODE_MAX_FAILS) { guard.blockedUntil = t + CODE_LOCK_MS; guard.fails = []; }
+      save();
+      notice(ws, 'Mã quà tặng không tồn tại hoặc đã hết hạn.');
+      return;
+    }
     if (redeemed(r, code)) { notice(ws, 'Mã quà tặng này tài khoản của bạn đã nhận rồi.'); return; }
     const copper = def.copper || 0, gold = def.gold || 0, items = def.items || [];
     if (copper && !Number.isSafeInteger((r.copper || 0) + copper)) { notice(ws, 'Vượt giới hạn tiền đồng.'); return; }

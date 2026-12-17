@@ -287,3 +287,34 @@ test("dormant: not wired at login, and a pre-ready socket is answered with nothi
   assert.equal(w.m.handle(w.sender, C_BEGIN, begin(1, 0, "", DUR, 40)), true);
   assert.equal(w.packets.length, 0);
 });
+
+test("security: only the clip's recipients and its sender may play it back", () => {
+  const w = world();
+  const ack = upload(w, w.sender, { nonce: 8 }); // scene broadcast: near hears it, far does not
+  w.m.handle(w.far, C_PLAY, play(ack.clipId));
+  assert.equal(w.at(w.far, S_DATA).length, 0, "a player in another scene guessed the id");
+  assert.equal(readEnd(w.last(w.far, S_END).b).status, END.Gone);
+  w.m.handle(w.sender, C_PLAY, play(ack.clipId));
+  assert.equal(readEnd(w.last(w.sender, S_END).b).status, END.Done);
+  w.m.handle(w.near, C_PLAY, play(ack.clipId));
+  assert.equal(readEnd(w.last(w.near, S_END).b).status, END.Done);
+});
+
+test("security: a whisper cannot be played by a scene peer of the sender", () => {
+  const w = world();
+  const ack = upload(w, w.sender, { nonce: 9, target: "Cường" });
+  w.m.handle(w.near, C_PLAY, play(ack.clipId));
+  assert.equal(w.at(w.near, S_DATA).length, 0);
+  assert.equal(readEnd(w.last(w.near, S_END).b).status, END.Gone);
+  w.m.handle(w.far, C_PLAY, play(ack.clipId));
+  assert.equal(readEnd(w.last(w.far, S_END).b).status, END.Done);
+});
+
+test("an expired clip is gone at play time even if nobody uploads again", () => {
+  const w = world();
+  const ack = upload(w, w.sender, { nonce: 10 });
+  w.advance(rules.clipTtlMs + 1);
+  w.m.handle(w.near, C_PLAY, play(ack.clipId));
+  assert.equal(readEnd(w.last(w.near, S_END).b).status, END.Gone);
+  assert.equal(w.m.clips.size, 0);
+});

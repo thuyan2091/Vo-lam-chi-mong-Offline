@@ -16,8 +16,41 @@ const { Budget } = require("./network/budget.cjs");
 const { Sessions } = require("./session/sessions.cjs");
 const { metrics, health } = require("./monitoring/metrics.cjs");
 let draining = false;
+// On-demand CDN fetch is a convenience, not a mirror: only known asset types, at most 8 MB each,
+// at most 60 fetches a minute. Without this any /cdn/<made-up path> made the server download and
+// write to disk, which could fill the disk and make checkpoints fail.
+const FETCH_EXTENSIONS = new Set([
+  ".js", ".json", ".css", ".html", ".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".svg",
+  ".mp3", ".ogg", ".wav", ".woff", ".woff2", ".ttf", ".vres", ".vdat", ".vmap", ".tse", ".swf",
+  ".atlas", ".fnt", ".bin", ".txt", ".xml", ".sk", ".ani", ".part", ".lh", ".lm", ".ls",
+]);
+const MAX_FETCH_BYTES = 8 * 1024 * 1024;
+const MAX_FETCH_PER_MINUTE = Number(process.env.CDN_FETCH_PER_MINUTE || 60);
+let fetchWindowAt = 0, fetchWindowCount = 0;
+function fetchAllowed() {
+  const now = Date.now();
+  if (now - fetchWindowAt > 60000) { fetchWindowAt = now; fetchWindowCount = 0; }
+  return ++fetchWindowCount <= MAX_FETCH_PER_MINUTE;
+}
+async function fetchFromCdn(rel, file, p) {
+  if (!FETCH_EXTENSIONS.has(path.extname(file).toLowerCase())) return;
+  if (!fetchAllowed()) { console.log("FETCH-RATE", p); return; }
+  try {
+    const upstream = await fetch("https://cdn-mct.tepaylink.vn/h5/" + rel, { signal: AbortSignal.timeout(15000) });
+    if (!upstream.ok) return;
+    if (Number(upstream.headers?.get?.("content-length") || 0) > MAX_FETCH_BYTES) { console.log("FETCH-TOO-BIG", p); return; }
+    const body = Buffer.from(await upstream.arrayBuffer());
+    if (body.length > MAX_FETCH_BYTES) { console.log("FETCH-TOO-BIG", p); return; }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+    cdnMisses.record(rel, "fetched");
+  } catch (error) {
+    // No network or an upstream error: the asset is just missing (404), not a server error (500).
+    console.log("FETCH-FAIL", p, error.message);
+  }
+}
 const owners = new Map();
-let sessions = new Sessions(config.sessionTtlMs);
+let sessions = new Sessions(config.sessionTtlMs, config.sessionLimit);
 // Portal sessions (32 hex), remembered logins (64 hex, 30 days) and single-use game tickets (2 min).
 let portalSessions = new Sessions(config.sessionTtlMs, 10000, { tokenLength: 32 });
 let rememberTokens = new Sessions(30 * 24 * 3600 * 1000, 50000, { tokenLength: 64 });
@@ -277,7 +310,20 @@ const server = http.createServer(async (req, res) => {
       if (p.endsWith("/random-name"))
         return json({ ok: true, name: "Thiếu Hiệp" + db.next });
       if (p.endsWith("/role/create")) {
-        const role = createRole({ account: a || "local", name: b.name, party: b.party, head: b.head, sex: b.sex });
+        // A blank or duplicate name breaks chat, mail and whisper targeting; a party outside 1-4
+        // leaves the character without starter skills; a head outside 10-39 has no avatar.
+        const name = String(b.name ?? "").trim();
+        if (!name || name.length > 24 || [...name].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))
+          return json({ ok: false, error: "Tên nhân vật: 1–24 ký tự, không chứa ký tự điều khiển." }, 400);
+        if (db.roles.some((r) => String(r.name).toLowerCase() === name.toLowerCase()))
+          return json({ ok: false, error: "Tên nhân vật đã có người dùng." }, 409);
+        const party = b.party == null ? 1 : Number(b.party);
+        if (!Number.isInteger(party) || party < 1 || party > 4) return json({ ok: false, error: "party" }, 400);
+        const head = b.head == null ? 10 : Number(b.head);
+        if (!Number.isInteger(head) || head < 10 || head > 39) return json({ ok: false, error: "head" }, 400);
+        const sex = b.sex == null ? 0 : Number(b.sex);
+        if (sex !== 0 && sex !== 1) return json({ ok: false, error: "sex" }, 400);
+        const role = createRole({ account: a || "local", name, party, head, sex });
         save();
         await checkpoint.flush();
         return json({
@@ -319,16 +365,7 @@ const server = http.createServer(async (req, res) => {
       const versioned = path.join(CDN, "v/7c1bebf98598", rel);
       if (fs.existsSync(versioned)) file = versioned;
     }
-    if (!fs.existsSync(file) && rel !== null && !OFFLINE) {
-      let upstream = await fetch("https://cdn-mct.tepaylink.vn/h5/" + rel, {
-        signal: AbortSignal.timeout(15000),
-      });
-      if (upstream.ok) {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, Buffer.from(await upstream.arrayBuffer()));
-        cdnMisses.record(rel, "fetched");
-      }
-    }
+    if (!fs.existsSync(file) && rel !== null && !OFFLINE) await fetchFromCdn(rel, file, p);
     if (!fs.existsSync(file)) {
       console.log("MISS", p);
       if (rel !== null) cdnMisses.record(rel, "miss");
@@ -365,7 +402,16 @@ const server = http.createServer(async (req, res) => {
         }
       }
       ({ data, etag } = textResponse(source, cdnKey, variant));
-    } else data = fs.readFileSync(file);
+    } else {
+      // Mirrored binaries (images, sounds, maps) never change in place: a weak ETag from size+mtime
+      // lets the browser keep them for an hour and revalidate with a 304 without a disk read.
+      const st = fs.statSync(file);
+      const binTag = 'W/"' + st.size.toString(16) + "-" + Math.floor(st.mtimeMs).toString(16) + '"';
+      const binHeaders = { "Content-Type": mime[ext] || "application/octet-stream", ETag: binTag, "Cache-Control": "public, max-age=3600" };
+      if (etagMatches(req.headers["if-none-match"], binTag.slice(2))) { res.writeHead(304, binHeaders); return res.end(); }
+      res.writeHead(200, binHeaders);
+      return res.end(fs.readFileSync(file));
+    }
     // Text and generated files are revalidated on every load (no-cache + ETag of the final bytes), so
     // a browser never mixes readable and obfuscated chunks or keeps an older patch set, and an
     // unchanged file costs a 304.
@@ -380,8 +426,13 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, headers);
     res.end(data);
   } catch (e) {
+    // A full session store (SESSION_LIMIT) is "come back later", not a crash.
+    if (e?.message === "Session capacity" && !res.headersSent) {
+      res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "60" });
+      return res.end(JSON.stringify({ ok: false, error: "Máy chủ đang quá tải, hãy thử lại sau ít phút." }));
+    }
     console.error(e);
-    res.writeHead(500);
+    if (!res.headersSent) res.writeHead(500);
     res.end("Server error");
   }
 });
@@ -444,7 +495,12 @@ function transferScene(ws,sceneId) {
   Object.assign(ws.role,{scene:sceneId,...point});enter(ws);return true;
 }
 const titles = require("./gameplay/titles.cjs")({send,roles:()=>db.roles,clients,save});
-const titleTimer=setInterval(()=>titles.sync(),2000);titleTimer.unref();
+// A background timer must never take the process down: one broken role would drop every player
+// and lose what has not been checkpointed yet.
+function safeTick(label, fn) {
+  try { fn(); } catch (error) { console.error(label, error?.message || error); }
+}
+const titleTimer=setInterval(()=>safeTick("title sync",()=>titles.sync()),2000);titleTimer.unref();
 const ranking = require("./gameplay/ranking.cjs")({send, roles:()=>db.roles, clients, writeItem:gameplay.inventory.writeItem, power:r=>gameplay.power(r)});
 const appearance=require("./gameplay/appearance.cjs");
 const gmTool = require("./admin/gm.cjs");
@@ -524,7 +580,7 @@ const mobSpeechTimer = setInterval(() => { for (const ws of clients) { try { mob
 mobSpeechTimer.unref();
 const pingTimer = setInterval(() => {
   for (const peer of clients)
-    if (peer.role) send(peer, 10002, (w) => w.f64(Date.now()).u16(0));
+    if (peer.role) safeTick("ping", () => send(peer, 10002, (w) => w.f64(Date.now()).u16(0)));
 }, 5000);
 pingTimer.unref();
 // Logout work for one socket, run once: on its close event, or at once when a newer login of the same
@@ -725,6 +781,14 @@ wss.on("connection", (ws) => {
             text = str().slice(0, 300);
           // GM chat commands ("/gm ..."), only for characters the admin page flagged as GM (admin/gm.cjs).
           if (r.gm === true && gmTool.command(text)) { runGm(ws, gmTool.command(text)); continue; }
+          // Empty text or an unknown channel renders as a broken chat tab. A per-player token bucket
+          // (CHAT_RATE lines/s, bursts of CHAT_BURST) stops one player flooding the whole scene.
+          if (!(channel <= 9) || !text.trim()) continue;
+          const now = Date.now();
+          ws.chatTokens = Math.min(config.chatBurst, (ws.chatTokens ?? config.chatBurst) + (now - (ws.chatAt ?? now)) * config.chatRate / 1000);
+          ws.chatAt = now;
+          if (ws.chatTokens < 1) continue;
+          ws.chatTokens -= 1;
           for (const peer of clients)
             // Same world key, so a private dungeon copy does not hear the shared scene or other copies.
             if (peer.role?.scene === r.scene && (peer.entity?.place ?? peer.role.scene) === (ws.entity?.place ?? r.scene))
@@ -872,5 +936,14 @@ function shutdown() {
   });
   wss.close();
 }
+// Last line of defence: log and keep serving. Exiting here would drop every player and could lose
+// state that has not reached a checkpoint yet. (Startup failures still exit: see bootstrap().catch.)
+process.on("uncaughtException", (error) => console.error("uncaught", error?.stack || error));
+// ...except when the port itself cannot be opened: then there is nothing to serve.
+server.on("error", (error) => {
+  console.error("Không mở được cổng " + (process.env.PORT || 3100) + ":", error.code || error.message);
+  process.exit(1);
+});
+process.on("unhandledRejection", (error) => console.error("unhandled", error?.stack || error));
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
