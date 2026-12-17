@@ -144,6 +144,25 @@ test('giftcode redeems once per account then refuses, rejects unknown codes, gra
   for (const id of granted) assert.ok(catalog.has(id), `granted id ${id} is a real catalog id`);
 });
 
+test('security: 5 wrong giftcodes in a minute lock redeeming for 10 minutes, even for a real code', () => {
+  const { w, ws, role, packets, state } = setup();
+  for (let i = 0; i < 5; i++) w.handle(ws, w.C.CodeRedeem, redeemBody('GUESS' + i));
+  w.handle(ws, w.C.CodeRedeem, redeemBody('GOOD'));
+  assert.equal(role.copper, 0, 'locked: the real code is refused too');
+  assert.ok(!packets.some(p => p.id === w.S.Code));
+  state.now += 600001;
+  w.handle(ws, w.C.CodeRedeem, redeemBody('GOOD'));
+  assert.equal(role.copper, 1000, 'the lock expires after 10 minutes');
+  assert.ok(JSON.parse(JSON.stringify(role)).welfare.codeGuard, 'the guard persists with the role');
+});
+
+test('security: wrong giftcodes spread over more than a minute do not lock', () => {
+  const { w, ws, role, state } = setup();
+  for (let i = 0; i < 8; i++) { w.handle(ws, w.C.CodeRedeem, redeemBody('GUESS' + i)); state.now += 20000; }
+  w.handle(ws, w.C.CodeRedeem, redeemBody('GOOD'));
+  assert.equal(role.copper, 1000);
+});
+
 test('welfare state persists on the role and round-trips through JSON', () => {
   const { w, ws, role, state } = setup();
   w.login(ws); w.handle(ws, w.C.SignCheck, Buffer.alloc(0));

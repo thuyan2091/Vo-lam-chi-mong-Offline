@@ -106,10 +106,17 @@ module.exports = function createVoice({
   // Deliver the notification to the channel's recipients, the same per-scene / per-place rule the
   // text chat (app.cjs id 4) uses, or to a single whisper target. A recipient who muted the sender
   // is skipped.
+  // Each clip remembers who it was delivered to (c.audience): only they, and the sender, may play
+  // it back. Clip ids are sequential, so without this anyone could guess an id and listen to a
+  // whisper or another scene's message.
+  function deliver(peer, c) {
+    c.audience.add(peer.role.id);
+    notify(peer, c);
+  }
   function broadcast(ws, c) {
     if (c.toName) {
       const target = online(c.toName);
-      if (target && target !== ws && !mutes(target).includes(c.from)) notify(target, c);
+      if (target && target !== ws && !mutes(target).includes(c.from)) deliver(target, c);
       return;
     }
     const r = ws.role,
@@ -123,7 +130,7 @@ module.exports = function createVoice({
         placeKey(peer) === place &&
         !mutes(peer).includes(c.from)
       )
-        notify(peer, c);
+        deliver(peer, c);
   }
 
   function begin(ws, b) {
@@ -199,6 +206,7 @@ module.exports = function createVoice({
       size: up.size,
       data: up.buf,
       at: now(),
+      audience: new Set([r.id]),
     };
     clips.set(id, c);
     storedBytes += c.size;
@@ -210,9 +218,11 @@ module.exports = function createVoice({
 
   function play(ws, b) {
     if (b.length !== 4) throw Error("voice play length");
+    evict(); // expire old clips even when nobody uploads a new one
     const id = b.readUInt32BE(0),
       c = clips.get(id);
-    if (!c) return send(ws, S_END, (w) => w.u32(id >>> 0).u8(END.Gone));
+    // Same answer for "never existed" and "not yours", so probing ids reveals nothing.
+    if (!c || !c.audience?.has(ws.role?.id)) return send(ws, S_END, (w) => w.u32(id >>> 0).u8(END.Gone));
     for (let off = 0; off < c.size; off += STREAM_CHUNK) {
       const end = Math.min(c.size, off + STREAM_CHUNK),
         slice = c.data.subarray(off, end);

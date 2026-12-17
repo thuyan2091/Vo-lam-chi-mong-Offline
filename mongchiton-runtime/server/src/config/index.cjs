@@ -6,6 +6,10 @@ function positive(name, fallback) {
 module.exports = {
   saveIntervalMs: positive('SAVE_INTERVAL_MS', 1000),
   sessionTtlMs: positive('SESSION_TTL_MS', 3600000),
+  sessionLimit: positive('SESSION_LIMIT', 10000),
+  // Per-player chat token bucket: CHAT_RATE lines per second, bursts of up to CHAT_BURST.
+  chatRate: positive('CHAT_RATE', 10),
+  chatBurst: positive('CHAT_BURST', 50),
   maxConnections: positive('MAX_CONNECTIONS', 500),
   packetRate: positive('PACKET_RATE', 200),
   packetBurst: positive('PACKET_BURST', 400),
