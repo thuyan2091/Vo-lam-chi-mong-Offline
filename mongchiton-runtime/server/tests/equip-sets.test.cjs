@@ -55,10 +55,9 @@ test('C261 equip refuses position 0, too high a level and another sect; VIP p13 
     h.equip(103);
     assert.equal(worn(r, 101511), 103, 'a cấp 80 weapon stays in the bag at level 10');
     assert.equal(h.notices().at(-1), 'Trang bị này chỉ dùng cho cấp 80 trở lên.');
-    const before = h.notices().length;
     h.equip(104);
     assert.equal(worn(r, 101121), 104, 'a Toàn Chân weapon does not fit a Thiếu Lâm');
-    assert.equal(h.notices().length, before, 'refused silently: the client has no text for it');
+    assert.equal(h.notices().at(-1), 'Trang bị này không hợp môn phái hoặc giới tính của nhân vật.', 'refused with a (LOCAL) reason, not silently');
     r.party = 2; h.equip(104); assert.equal(worn(r, 101121), 1);
   }
 });

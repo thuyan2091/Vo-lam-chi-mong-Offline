@@ -66,6 +66,14 @@ function wearable(it) {
   const d = defsById.get(it?.id);
   return !!d && d.kind === 2 && d.position > 0 && d.position < 21 && !WEAPON_PANEL_ITEMS.has(d.id);
 }
+// What the forge panel may work on. The client's m-cuong-hoa accepts positions 1-12 and the mount gear
+// 21-24 (main.js `jst`), but this server used to refuse mount gear ("Hãy bỏ trang bị vào ô."). Mount gear
+// keeps its forge state when it goes onto the mount (mounts.cjs gear), and mounts.bonuses counts it.
+function forgeable(it) {
+  if (wearable(it)) return true;
+  const d = defsById.get(it?.id);
+  return !!d && d.kind === 2 && d.position >= 21 && d.position <= 24;
+}
 
 // ---- Stat bonuses that reach combat (gameplay.cjs stats() folds these into gear/passive) --------
 // The client's tooltip (chunk-JDZN5XQZ $t) shows the Cường hóa gain of every base stat as
@@ -110,11 +118,19 @@ function ascendBonus(level) {
 }
 function bonuses(role) {
   const out = { atk: 0, def: 0, hp: 0, crit: 0, dodge: 0, mp: 0, pp: 0 };
-  const add = (type, val) => { const k = TYPE_STAT[type]; if (k) out[k] += Math.max(0, val || 0); };
   for (const it of role?.inventory?.slots || []) {
     if (it.slot >= 100) continue; // worn gear only
-    const d = defsById.get(it.id);
-    if (!d || d.kind !== 2) continue;
+    pieceBonus(it, out);
+  }
+  return out;
+}
+// The forge bonuses of one piece (stars, opts, gems, innate, ascend), added into `out`. Shared by the
+// worn body gear above and the mount gear (mounts.cjs bonuses).
+function pieceBonus(it, out = { atk: 0, def: 0, hp: 0, crit: 0, dodge: 0, mp: 0, pp: 0 }) {
+  const add = (type, val) => { const k = TYPE_STAT[type]; if (k) out[k] += Math.max(0, val || 0); };
+  const d = defsById.get(it?.id);
+  if (!d || d.kind !== 2) return out;
+  {
     const lv = Math.min(starLevel(it), cfg.strengthen.maxLevel) + (it.star11 ? 1 : 0);
     if (lv > 0) { const g = starBonus(d, lv); for (const k of Object.keys(g)) out[k] += g[k]; }
     for (const o of it.opts || []) add(o.type, o.val);
@@ -216,14 +232,14 @@ module.exports = function createEquipUpgrade({
   function sendInfo(ws, slot, op) {
     const it = itemAt(ws.role, slot), info = infoFor(it, op);
     if (!info) return;
-    send(ws, S_INFO, (w) => w.u8(op).i16(slot).i32(it && wearable(it) ? it.id : 0)
+    send(ws, S_INFO, (w) => w.u8(op).i16(slot).i32(it && forgeable(it) ? it.id : 0)
       .i32(info.rate).i32(info.cost).i32(info.material).i32(info.count).i32(0).i32(info.extra));
   }
 
   // ---- A levelled upgrade (strengthen / innate / ascend) --------------------------------------
   function levelled(ws, slot, op, spec, luckyCount) {
     const r = ws.role, it = itemAt(r, slot);
-    if (!it || !wearable(it)) { notice(ws, cfg._putText || "Hãy bỏ trang bị vào ô."); return false; }
+    if (!it || !forgeable(it)) { notice(ws, cfg._putText || "Hãy bỏ trang bị vào ô."); return false; }
     const cur = op === OP_STRENGTHEN ? starLevel(it) : op === OP_INNATE ? (it.innate || 0) : (it.ascend || 0);
     if (cur >= spec.maxLevel) { notice(ws, "Trang bị đã đạt cấp tối đa."); return false; }
     const need = spec.materialCount[cur], copper = spec.copper[cur];
@@ -282,7 +298,7 @@ module.exports = function createEquipUpgrade({
   function reroll(ws, slot) {
     const r = ws.role, it = itemAt(r, slot);
     ws.equipReroll = null;
-    if (!it || !wearable(it)) { notice(ws, "Hãy bỏ trang bị vào ô."); result(ws, OP_REROLL, 0, slot); return; }
+    if (!it || !forgeable(it)) { notice(ws, "Hãy bỏ trang bị vào ô."); result(ws, OP_REROLL, 0, slot); return; }
     const rr = cfg.reroll;
     if (bagCount(r, rr.material) < rr.materialCount) { notice(ws, `Không đủ ${rr.materialName} (cần ${rr.materialCount}).`); result(ws, OP_REROLL, 0, slot); return; }
     if ((r.copper || 0) < rr.copper) { notice(ws, `Không đủ đồng (cần ${rr.copper.toLocaleString("vi-VN")}).`); result(ws, OP_REROLL, 0, slot); return; }
@@ -298,7 +314,7 @@ module.exports = function createEquipUpgrade({
     ws.equipReroll = null;
     const it = itemAt(ws.role, slot);
     let applied = false;
-    if (p && p.slot === slot && it && it.id === p.id && wearable(it)) {
+    if (p && p.slot === slot && it && it.id === p.id && forgeable(it)) {
       if (yes) { it.opts = p.opts; applied = true; notice(ws, "Tẩy luyện thành công, đã đổi thuộc tính mới."); }
       else notice(ws, "Giữ lại thuộc tính cũ.");
       save();
@@ -311,7 +327,7 @@ module.exports = function createEquipUpgrade({
   // ---- Khảm ngọc (gem inlay / remove) ----------------------------------------------------------
   function gemInlay(ws, slot, gemId, gemSlot) {
     const r = ws.role, it = itemAt(r, slot);
-    if (!it || !wearable(it)) { notice(ws, "Hãy bỏ trang bị vào ô."); result(ws, OP_GEM_INLAY, 0, slot); return; }
+    if (!it || !forgeable(it)) { notice(ws, "Hãy bỏ trang bị vào ô."); result(ws, OP_GEM_INLAY, 0, slot); return; }
     const info = cfg.gems.catalog[gemId];
     if (!info) { notice(ws, "Vật phẩm này không phải đá quý khảm được."); result(ws, OP_GEM_INLAY, 0, slot); return; }
     it.gems ||= [];
@@ -327,7 +343,7 @@ module.exports = function createEquipUpgrade({
   }
   function gemRemove(ws, slot, socket) {
     const r = ws.role, it = itemAt(r, slot);
-    if (!it || !wearable(it) || !Array.isArray(it.gems) || socket < 0 || socket >= it.gems.length) { result(ws, OP_GEM_INLAY, 0, slot); return; }
+    if (!it || !forgeable(it) || !Array.isArray(it.gems) || socket < 0 || socket >= it.gems.length) { result(ws, OP_GEM_INLAY, 0, slot); return; }
     const [gem] = it.gems.splice(socket, 1);
     if (!it.gems.length) delete it.gems;
     // Removal returns the gem to the bag (LOCAL; the panel text says it costs nothing).
@@ -388,6 +404,8 @@ module.exports.innateBonus = innateBonus;
 module.exports.ascendBonus = ascendBonus;
 module.exports.TYPE_STAT = TYPE_STAT;
 module.exports.wearable = wearable;
+module.exports.forgeable = forgeable;
+module.exports.pieceBonus = pieceBonus;
 module.exports.cfg = cfg;
 module.exports.packets = {
   C_INFO, C_STRENGTHEN, C_REROLL, C_INNATE, C_AGREE, C_GEM_INLAY, C_GEM_REMOVE, C_ASCEND,

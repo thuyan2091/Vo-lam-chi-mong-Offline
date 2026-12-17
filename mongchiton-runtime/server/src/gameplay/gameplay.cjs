@@ -349,6 +349,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     r.known[50000] ||= { level: 1, slot: 2 };
     if (starter) r.known[starter.id] ||= { level: 1, slot: 1 };
   }
+  const STAT_MAX = 2_000_000_000;
   function stats(r) {
     init(r);
     const gear = inventory.bonuses(r);
@@ -375,7 +376,10 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     passive.crit += gear.crit || 0; passive.dodge += gear.dodge || 0; passive.mp += gear.mp || 0; passive.pp += gear.sp || 0;
     const active = (id) => (r.combat.buffs[id]?.until || 0) > Date.now();
     // Trang bị tổ hợp (S1214, equip-sets.cjs): the five set effects raise the final stats by a percentage.
-    return itemBuffRules.modify(r, equipSets.apply(r, {
+    // Some captured items carry placeholder stats in the trillions (Phong Lôi Phù, Lưu Vân (Thần Khí):
+    // 6 888 800 000 000). Every stat packet writes these as i32, so wearing one threw on each S113 and
+    // the character could no longer be sent its own sheet. Clamp to the i32 range the wire can carry.
+    return clampStats(itemBuffRules.modify(r, equipSets.apply(r, {
       hp: Math.floor(
         (1000 + (r.level - 1) * 40 + gear.hp + r.points[3] * 8 + passive.hp + meridianAdd[4] + systems[4]) *
           (active(58002) ? 1.25 : 1),
@@ -394,7 +398,11 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
       ),
       crit: Math.floor((r.points[2] + passive.crit + meridianAdd[2] + systems[2])*(status(r,53025)?.8:1)),
       dodge: Math.floor((r.points[2] * 2 + passive.dodge + meridianAdd[3] + systems[3])*(status(r,53023)?.8:1)*(active(58002)?.75:1)),
-    }));
+    })));
+  }
+  function clampStats(s) {
+    for (const k of Object.keys(s)) if (typeof s[k] === "number") s[k] = Math.max(-STAT_MAX, Math.min(STAT_MAX, Math.floor(s[k]) || 0));
+    return s;
   }
   // Lực chiến (combat power): a single rankable number from the same stats() the server computes,
   // weighted by a LOCAL formula (combat-power.cjs). Used by the ranking "Lực chiến" board so the client

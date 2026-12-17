@@ -124,5 +124,7 @@ module.exports=function({send,save,onChange,canRide=()=>true,speed,world,invento
 };
 module.exports.init=init;module.exports.ridden=ridden;module.exports.model=model;
 
-function bonuses(r){const s=init(r),out=Array(9).fill(0),defs=require('./inventory.cjs').itemDefinitions;for(const m of s.list)if(m.id===s.rideId||m.id===s.fightId){growth.values(m).forEach((v,i)=>out[i]+=v);for(const it of m.gear){const d=defs.find(d=>d.id===it.id);if(d)for(const [i,k]of [[0,'hp'],[1,'mp'],[2,'sp'],[3,'attack'],[4,'defence'],[5,'crit'],[6,'dodge'],[7,'attackSpeed'],[8,'moveSpeed']])out[i]+=d[k]||0;}}return out;}
+function bonuses(r){const s=init(r),out=Array(9).fill(0),defs=require('./inventory.cjs').itemDefinitions;for(const m of s.list)if(m.id===s.rideId||m.id===s.fightId){growth.values(m).forEach((v,i)=>out[i]+=v);for(const it of m.gear){const d=defs.find(d=>d.id===it.id);if(d)for(const [i,k]of [[0,'hp'],[1,'mp'],[2,'sp'],[3,'attack'],[4,'defence'],[5,'crit'],[6,'dodge'],[7,'attackSpeed'],[8,'moveSpeed']])out[i]+=d[k]||0;
+  // Forge state of mount gear (Cường hóa etc. from the m-cuong-hoa panel, equip-upgrade.cjs forgeable).
+  const f=require('./equip-upgrade.cjs').pieceBonus(it);out[0]+=f.hp;out[1]+=f.mp;out[2]+=f.pp;out[3]+=f.atk;out[4]+=f.def;out[5]+=f.crit;out[6]+=f.dodge;}}return out;}
 module.exports.bonuses=bonuses;

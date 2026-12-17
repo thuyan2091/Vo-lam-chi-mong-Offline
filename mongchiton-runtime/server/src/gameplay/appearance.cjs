@@ -30,7 +30,7 @@ return look}
 // 玉佩 = 4-13,16) have model 0 and draw nothing. A special weapon owns kind 11 AND takes over the
 // hand-weapon layer (kind 1).
 const POSITION_LOOK_KIND = { 1: 1, 2: 9, 3: 8 };
-const SPECIAL_WEAPON_POS = new Set([14, 17, 18]);
+const SPECIAL_WEAPON_POS = new Set([14, 17, 18, 52]);
 function gearLooks(role){
   const defs=gearDefs();
   const worn=(role.inventory?.slots||[]).filter(it=>it.slot<100).map(it=>defs.get(it.id)).filter(Boolean)
@@ -40,7 +40,9 @@ function gearLooks(role){
   // Items the client tables give an explicit look (cung/ống tiêu kind-5) keep that look.
   for(const d of worn)if(d.look?.kind>0&&d.look.avatar>0)push(d.look.kind,d.look.avatar);
   // A special weapon (神器/游龙之刃/轩辕剑) first: it owns kind 11 and overrides the hand-weapon kind 1.
-  const art=worn.find(d=>SPECIAL_WEAPON_POS.has(d.position)&&d.model>0);
+  // With several worn, the one picked in the client's "Chọn hiển thị" (C271, role.weaponLook) draws.
+  const arts=worn.filter(d=>SPECIAL_WEAPON_POS.has(d.position)&&d.model>0);
+  const art=arts.find(d=>d.id===role.weaponLook)||arts[0];
   if(art){push(11,art.model);push(1,art.model)}
   // Position-driven gear looks drawn from the item's model.
   for(const d of worn){const k=POSITION_LOOK_KIND[d.position];if(k&&d.model>0)push(k,d.model)}

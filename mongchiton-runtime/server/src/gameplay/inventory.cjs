@@ -128,8 +128,26 @@ function fits(d,role){
   return (role.party||0)>0?d.party===role.party:MALE_PARTIES.has(d.party)===(role.sex!==1);
 }
 // Character body positions (client et[]: 1-12 base gear, 13 特殊, 14 神器, 15/16 玉佩, 17 游龙之刃,
-// 18 轩辕剑, 19 弓). 0 is "not equipment" and 20 has no slot; 21-24 are mount gear (mountGear()).
-const bodyPosition=p=>Number.isInteger(p)&&p>=1&&p<=19;
+// 18 轩辕剑). 0 is "not equipment" and 20 has no slot; 21-24 are mount gear (mountGear()).
+// The mirrored client's body store (chunk-QG56HPWB `l`) holds 1-14, 17, 18 and 52: 52 (神器, e.g. Thần
+// Khuyển, Viên Nguyệt Đao (Thần Khí)) is a weapon-look slot drawn in the 神器 cell like 14/17/18, so it is
+// worn too. 15/16 are the wedding jade halves (shown by the jade view, wedding.cjs). 19 is left out: the
+// bows/Động Tiêu there are weapon-panel items, and the two other 19s (Cửu Tiêu Vũ, Kim Quang Thần Vũ)
+// would sit in a slot the client never draws, so the item would vanish from the bag for good.
+const WEAPON_LOOK_POS=[14,17,18,52];
+const bodyPosition=p=>Number.isInteger(p)&&((p>=1&&p<=18)||p===52);
+// What the client calls a position it has no body slot for (chunk-JDZN5XQZ Dt), so a refused C261 equip
+// can say why instead of doing nothing.
+function slotlessName(p){
+  if(p===50)return 'Huy hiệu';
+  if(p>=51&&p<=60)return 'Thần khí';
+  if(p===61||p===62||p===63||(p>=65&&p<=99))return 'Huân chương';
+  if(p===64)return 'Ngoại trang';
+  if(p>=2500&&p<=2504)return 'Chiến kỳ';
+  if(p===2703)return 'Thần ấn';
+  return '';
+}
+const slotlessNotice=p=>{const n=slotlessName(p);return n?n+' chưa có ô đeo trong bản client này, nên không trang bị được.':'Vật phẩm này chưa có ô đeo trong bản client này, nên không trang bị được.';};
 // Variable-length instance tail (chunk-LTSCT4IL `I`): dur, innate, stars[], opts[], durMax, gems[],
 // cvFlags, cvVal, ascend. Byte-identical to the previous fixed tail for an item with no upgrades, and
 // the one place stars/opts/gems/innate/ascend reach the wire so the equip-upgrade systems show up
@@ -162,6 +180,15 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
         if (map) for (const it of r.inventory.slots) if (map[it.id]) it.id = map[it.id];
       }
       r.inventory.originalCatalogVersion = CATALOG_VERSION;
+      // Rescue gear an older build wore into slot 19 (Cửu Tiêu Vũ...): the client never draws that slot,
+      // so the piece was gone from the bag and could not be taken off. Put it back in a free bag slot.
+      const stuck=r.inventory.slots.filter(it=>it.slot===19);
+      for(const it of stuck){
+        const pages=r.inventory.pages||1;let free=null;
+        for(let x=100;x<100+pages*30;x++) if(!r.inventory.slots.some(o=>o.slot===x)){free=x;break;}
+        if(free!==null) it.slot=free;
+      }
+      if(r.weaponLook&&!r.inventory.slots.some(it=>it.slot<100&&it.id===r.weaponLook)) delete r.weaponLook;
     }
     r.wallet ??= {gold:1000,locked:0};
     r.inventory ??= { pages: 1, slots: [ { slot: 100, id: 900001, count: 20 }, { slot: 101, id: 900002, count: 20 } ], cooldown: 0, originalCatalogVersion: CATALOG_VERSION };
@@ -291,6 +318,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       for (let page = 2; page <= MAX_PAGES; page++) w.u8(page).i32(900013).i32(0);
     });
     snapshot(ws);body(ws);wallet(ws);
+    if(ws.role.weaponLook) send(ws,254,w=>w.i32(ws.role.weaponLook));
   }
   const scenes = new Map();
   function merchant(r, id) {
@@ -384,7 +412,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     return true;
   }
   function handle(ws,id,b) {
-    if (![260,261,262,263,264,265,266,267,268,269,300,840,841,842,843,844,1663].includes(id)) return false;
+    if (![260,261,262,263,264,265,266,267,268,269,271,300,840,841,842,843,844,1663].includes(id)) return false;
     const r=ws.role; init(r);
     if([840,841,842,843,844].includes(id)) return mall(ws,id,b);
     if([266,267,268,300].includes(id)) return shop(ws,id,b);
@@ -398,7 +426,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       definitions(ws,asked);menus(ws);qualities(ws,asked);
       const sent=ws.defsSent||(ws.defsSent=new Set(loginDefs.map(d=>d.id)));for(const d of asked)sent.add(d.id); return true; }
     if(id===269) { if(b.length!==4) throw Error('item desc length'); const itemId=b.readInt32BE();send(ws,249,w=>w.i32(itemId).str(description(itemId))); return true; }
-    const sizes={260:10,261:5,262:2,263:6,264:0,265:0};
+    const sizes={260:10,261:5,262:2,263:6,264:0,265:0,271:4};
     if(b.length!==sizes[id]) throw Error('inventory packet length');
     if(id===265) {
       if(inv.pages >= MAX_PAGES) { notice('Rương đã mở tối đa 300 ô.'); return true; }
@@ -407,6 +435,16 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       send(ws,248,w=>w.u8(inv.pages));
       snapshot(ws);
       notice('Đã mở rộng rương: ' + inv.pages * 30 + ' ô (miễn phí trên server local).');
+      return true;
+    }
+    if(id===271) {
+      // C271 WeaponLook (i32 item id): with several of 神器/游龙之刃/轩辕剑/52 worn the client's
+      // "Chọn hiển thị" (SELECT_EQUIP) picks which one draws; the server echoes S254 and the look follows.
+      const want=b.length>=4?b.readInt32BE(0):0;
+      const worn=slots.find(it=>it.slot<100&&it.id===want&&WEAPON_LOOK_POS.includes(it.slot));
+      if(!worn) return true;
+      r.weaponLook=want;save();
+      send(ws,254,w=>w.i32(want));body(ws);look?.(ws);
       return true;
     }
     const slot = id===260?b.readInt16BE(4):b.length?b.readInt16BE(0):0;
@@ -425,7 +463,8 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
         // client defines no refusal text, it only greys the piece out). Sect/gender: refused silently,
         // because no original text exists for it.
         if((d.limitGrade||0)>(r.level||1)){notice('Trang bị này chỉ dùng cho cấp '+d.limitGrade+' trở lên.');return true;}
-        if(!fits(d,r)) return true;
+        // Sect/gender: the client defines no refusal text, so this one is LOCAL (it used to be silent).
+        if(!fits(d,r)){notice('Trang bị này không hợp môn phái hoặc giới tính của nhân vật.');return true;}
         const old=slots.find(it=>it.slot===d.position);
         if(old)old.slot=slot;item.slot=d.position;
         save();snapshot(ws);body(ws);self(ws);sheet(ws);if(d.look||defById.get(old?.id)?.look)look?.(ws);return true;
@@ -454,7 +493,15 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       let target=b.readInt16BE(3);
       // notice-table 351 (volamcm-licensed, closest original source). Mount gear (21-24) goes through
       // the mount panel (mountGear), so a C261 equip of it is dropped without a notice.
-      if(b[2]!==2) { const d=defById.get(item.id); if(!(d?.kind===2&&d.position>=21)) notice('Vật phẩm này không phải trang bị'); return true; }
+      if(b[2]!==2) {
+        const d=defById.get(item.id);
+        // Mount gear (21-31) goes through the mount panel: dropped silently, as before. Any other kind-2
+        // the client offers "Đeo" for (huân chương such as Hiên Viên Kim Ấn, chiến kỳ, thần khí 51-60,
+        // ngoại trang...) has no body slot in this client build: say so rather than doing nothing.
+        if(d?.kind===2&&d.position>=21&&d.position<=31) return true;
+        notice(d?.kind===2&&d.position>0?slotlessNotice(d.position):'Vật phẩm này không phải trang bị');
+        return true;
+      }
       if(target===0) target=empty();
       if(!valid(r,target)||target===slot) return true;
       const other=slots.find(it=>it.slot===target);
