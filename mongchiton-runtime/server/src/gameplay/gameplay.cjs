@@ -164,6 +164,8 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     useMount:(ws,item)=>mounts.use(ws,item)||tuteng.use(ws,item)||weapon.use(ws,item)||dck.use(ws,item)||luckycard.use(ws,item),
     // A bow / Động Tiêu (kind 2, position 19) activated from the bag arrives as C261 equip.
     useWeapon:(ws,item)=>weapon.use(ws,item),
+    // EXP boxes / Tu Đơn opened from the bag: same level-up path as a kill reward.
+    gainExp:(ws,exp)=>{const levels=reward(ws.role,exp,0);if(levels){ws.role.combat.hp=stats(ws.role).hp;ws.role.combat.mp=stats(ws.role).mp;state(ws);}sheet(ws);self(ws);return levels;},
     useBuff: (ws,item,def,desc,count,notice) => require('../movement/jump-appearance.cjs').use(ws,item,count,{notify:notice,save,changed:syncJumpAppearance}) || itemBuffs.use(ws,item,def,desc,count,notice),
     transfer,
     resources,

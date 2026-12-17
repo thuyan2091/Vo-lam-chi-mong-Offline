@@ -101,6 +101,7 @@ function layerCatalog(core,{publisherCatalog=new Map(),capturedCatalog=new Map()
 const defs=!publisher.present&&!captured.present?coreDefs:layerCatalog(coreDefs,{
   publisherCatalog:publisher.present?publisher.catalog:new Map(),capturedCatalog:captured.catalog,localIds,asset:id=>itemAssets.asset(id)});
 const defById=new Map(defs.map(d=>[d.id,d]));
+const KINDS_PACK=require('./gift-packs.cjs').KINDS;
 // The wire frame length is u16-capped (app.cjs send), so the full 4000+ catalog cannot ride one S240.
 // The client merges defs by id (chunk-LTSCT4IL) and lazily asks for the rest with C1663 (DefAsk),
 // answered per id in handle(). The single login S240 carries the project's core catalog (with publisher
@@ -142,7 +143,8 @@ function writeInstanceTail(w,it){
   // 0x80 = chiến hồn inlaid (client shows "Đã khảm Chiến Hồn"; gameplay/chien-hon.cjs).
   w.u8(((it.cvType||0)&0x3f)|(Array.isArray(it.souls)&&it.souls.length?0x80:0)).u8(it.cvVal||0).u8(it.ascend||0);
 }
-module.exports = function inventory({ send, save, stats, mana, self, sheet, useBuff, useMount, useWeapon, transfer, resources, look, publisherShops }) {
+module.exports = function inventory({ send, save, stats, mana, self, sheet, useBuff, useMount, useWeapon, transfer, resources, look, publisherShops, gainExp }) {
+  const giftPacks=require('./gift-packs.cjs').create({defs});
   const valid = (r, slot) => Number.isInteger(slot) && slot >= 100 && slot < 100 + r.inventory.pages * 30;
   // Ids the local catalog once used and later had to give back to the originals. Each bump remaps
   // what a saved character is carrying, or the item silently becomes whatever now owns that id.
@@ -481,6 +483,10 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
         }
         item.count--;inv.slots=slots.filter(it=>it.count>0);save();snapshot(ws);return true;
       }
+      if(item.id!==2007 && (giftPacks.contents(d) || (d.drugType===12 && d.drugValue>0))) {
+        openPack(ws,item,d,count);inv.slots=inv.slots.filter(it=>it.count>0);return true;
+      }
+      if(KINDS_PACK.has(d.kind) && /mở|nhận được/i.test(d.desc||'')){notice('Túi này chưa có dữ liệu vật phẩm bên trong trên server local, chưa thể mở.');return true;}
       if(originalIds.has(item.id)){notice('Vật phẩm gốc đã có trong túi; hiệu ứng sử dụng này chưa được triển khai trên server local.');return true;}
       if(!d || ![900001,900002].includes(d.id) || !d.drugType || b.readInt32BE(0)!==item.id || count<1 || count>item.count) return true;
       if(inv.cooldown>Date.now()) return true;
@@ -494,6 +500,36 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     }
     inv.slots=inv.slots.filter(it=>it.count>0);
     save();snapshot(ws);return true;
+  }
+  // Gift packs and EXP boxes (gift-packs.cjs). Contents are granted on a cloned inventory first, so a
+  // full bag refuses the whole open and nothing is consumed or half-granted.
+  function openPack(ws,item,d,count){
+    const r=ws.role,inv=r.inventory,notice=(_,t)=>send(ws,112,w=>w.u8(1).str(t));
+    if((d.limitGrade||0)>(r.level||1)){notice(ws,'Cần đạt cấp '+d.limitGrade+' mới mở được '+d.name+'.');return;}
+    const pack=giftPacks.contents(d);
+    if(!pack){
+      // EXP box / Tu Đơn: drugValue experience per item (original catalog value).
+      const n=Math.min(count,item.count),exp=d.drugValue*n;
+      item.count-=n;
+      const levels=gainExp?gainExp(ws,exp):0;
+      save();snapshot(ws);
+      notice(ws,'Dùng '+n+' '+d.name+': +'+exp.toLocaleString('vi-VN')+' kinh nghiệm.'+(levels?' Đạt cấp '+r.level+'!':''));
+      return;
+    }
+    // One pack per use keeps the result message readable and the bag check exact.
+    const rolled=giftPacks.roll(pack);
+    const trial=structuredClone(inv),probe={...r,inventory:trial};
+    for(const g of rolled.grants){const gd=defById.get(g.id);if(!gd||!add(probe,gd,g.count)){notice(ws,'Túi đồ không đủ chỗ để mở '+d.name+'. Hãy dọn bớt ô trống rồi thử lại.');return;}}
+    item.count--;
+    for(const g of rolled.grants)add(r,defById.get(g.id),g.count);
+    r.wallet??={gold:0,locked:0};
+    if(rolled.gold)r.wallet.gold=(r.wallet.gold||0)+rolled.gold;
+    if(rolled.locked)r.wallet.locked=(r.wallet.locked||0)+rolled.locked;
+    inv.slots=inv.slots.filter(it=>it.count>0);
+    save();snapshot(ws);if(rolled.gold||rolled.locked)wallet(ws);
+    const parts=rolled.grants.map(g=>g.name+' x'+g.count);
+    if(rolled.gold)parts.push(rolled.gold+' TPoint');if(rolled.locked)parts.push(rolled.locked+' Vàng khóa');
+    notice(ws,'Mở '+d.name+': nhận '+parts.join(', ')+(pack.mode==='pick'?' (chưa có bảng chọn, nhận lựa chọn đầu tiên)':'')+'.');
   }
   function writeItem(w,it){w.i16(it.slot).i32(it.id).i32(it.count||1).u8(qualityOf(it)).u8(1);writeInstanceTail(w,it);}
   function mountGear(ws,m,slot,equip){
